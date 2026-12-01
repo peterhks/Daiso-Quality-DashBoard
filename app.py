@@ -1,1105 +1,764 @@
 import streamlit as st
 import pandas as pd
+import numpy as np
 import plotly.express as px
 import plotly.graph_objects as go
-import os
-import io
-import base64
-from datetime import datetime, timedelta
+from plotly.subplots import make_subplots
+from supabase import create_client, Client
 
-# =========================================================
-# 1. 화면 기본 설정 및 디자인 스타일
-# =========================================================
+# 1. 페이지 기본 설정
 st.set_page_config(
-    page_title="FITI SHANGHAI Performance Analysis",
+    page_title="FITI 품질 데이터 인사이트 대시보드",
+    page_icon="📊",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="collapsed"
 )
 
-MAGOK_CATEGORIES = ["법정검사", "일반검사", "섬유내수(패션잡화)", "섬유내수(중국GB)", "섬유내수(단체/정부)", "섬유수출", "연구용역", "제품인증(Q.SF)"]
-OCHANG_CATEGORIES = ["산업(토목+부품)", "모빌리티(전장+의장)", "환경(환경+측정기기)", "화학바이오(화학제품+생활안전)"]
-FULL_BI_CATEGORIES = MAGOK_CATEGORIES + OCHANG_CATEGORIES
-
-# =========================================================
-# 2. 사용자 권한 DB & Storage (Supabase 초고속 캐싱 & 영구 저장 보장)
-# =========================================================
-STORAGE_BUCKET = "excel_files"
-STORAGE_FILE_NAME = "performance_latest.xlsx"
-
+# 2. Supabase 연결 설정
 @st.cache_resource
-def get_supabase_client():
+def init_supabase():
     try:
-        from supabase import create_client
-        url = st.secrets["SUPABASE_URL"].strip()
-        key = st.secrets["SUPABASE_KEY"].strip()
-        return create_client(url, key), None
-    except Exception as e:
-        return None, str(e)
-
-supabase, db_conn_err = get_supabase_client()
-
-@st.cache_data(ttl=300)
-def fetch_excel_from_supabase():
-    if not supabase:
-        return None
-    try:
-        data = supabase.storage.from_(STORAGE_BUCKET).download(STORAGE_FILE_NAME)
-        if data:
-            return data
+        url = st.secrets["SUPABASE_URL"]
+        key = st.secrets["SUPABASE_KEY"]
+        return create_client(url, key)
     except Exception:
-        pass
+        return None
+
+supabase = init_supabase()
+
+# 시험항목 헤더 2줄 줄바꿈 헬퍼 함수
+def wrap_header_2lines(text):
+    t = str(text).strip()
+    if t in ['신청업체명', '순위', '총 불합격 건수', '총 접수 건수', '불합격률(%)']:
+        return t.replace(' ', '<br>')
+    if ' ' in t:
+        parts = t.split(' ', 1)
+        return f"{parts[0]}<br>{parts[1]}"
+    if len(t) >= 5:
+        mid = (len(t) + 1) // 2
+        return f"{t[:mid]}<br>{t[mid:]}"
+    return t
+
+# 컬럼 자동 탐색 헬퍼 함수
+def find_col(df, keywords):
+    for c in df.columns:
+        if any(k in str(c).lower() for k in keywords):
+            return c
     return None
 
-def upload_excel_to_supabase(file_bytes):
-    if not supabase:
-        return False, f"DB 연결 실패: {db_conn_err}"
-    try:
-        supabase.storage.from_(STORAGE_BUCKET).upload(
-            path=STORAGE_FILE_NAME,
-            file=file_bytes,
-            file_options={
-                "upsert": "true",
-                "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            }
-        )
-        fetch_excel_from_supabase.clear()
-        return True, None
-    except Exception as e:
-        return False, str(e)
-
-@st.cache_data(ttl=300)
-def fetch_users_from_db():
-    default_db = {"kshan@fiti.re.kr": {"pw": "fb09010552", "role": "admin", "name": "관리자"}}
-    if not supabase:
-        return default_db
-    try:
-        res = supabase.table("fiti_users").select("*").execute()
-        if res.data:
-            db = {}
-            for row in res.data:
-                db[row['email']] = {"pw": row['pw'], "role": row['role'], "name": row['name']}
-            if "kshan@fiti.re.kr" not in db:
-                db["kshan@fiti.re.kr"] = default_db["kshan@fiti.re.kr"]
-            return db
-    except Exception:
-        pass
-    return default_db
-
-def upsert_single_user(email, pw, role, name):
-    if not supabase:
-        return False, f"DB 연결 실패: {db_conn_err}"
-    try:
-        supabase.table("fiti_users").upsert({
-            "email": email,
-            "pw": pw,
-            "role": role,
-            "name": name
-        }).execute()
-        fetch_users_from_db.clear()
-        return True, None
-    except Exception as e:
-        return False, str(e)
-
-def delete_user_db(email):
-    if not supabase:
-        return False, "DB 연결 안됨"
-    try:
-        supabase.table("fiti_users").delete().eq("email", email).execute()
-        fetch_users_from_db.clear()
-        return True, None
-    except Exception as e:
-        return False, str(e)
-
-@st.cache_data(ttl=60)
-def load_login_history():
-    if supabase:
-        try:
-            res = supabase.table("login_history").select("time, email, name, status").order("id", desc=True).limit(500).execute()
-            if res.data:
-                return res.data
-        except Exception:
-            pass
-    return []
-
-def append_login_history(record):
-    if supabase:
-        try:
-            supabase.table("login_history").insert([record]).execute()
-            load_login_history.clear()
-        except Exception:
-            pass
-
-# 항상 캐싱된 최신 DB 상태를 세션에 동기화
-st.session_state["user_db"] = fetch_users_from_db()
-
-if "logged_in" not in st.session_state:
-    st.session_state["logged_in"] = False
-if "current_user_email" not in st.session_state:
-    st.session_state["current_user_email"] = ""
-if "current_user_role" not in st.session_state:
-    st.session_state["current_user_role"] = ""
-if "current_user_name" not in st.session_state:
-    st.session_state["current_user_name"] = ""
-if "edit_target_email" not in st.session_state:
-    st.session_state["edit_target_email"] = None
-
-query_params = st.query_params
-
-if "lang_select" not in st.session_state:
-    if "lang" in query_params:
-        st.session_state["lang_select"] = "English (영어)" if query_params["lang"] == "en" else "한국어"
-    else:
-        st.session_state["lang_select"] = "한국어"
-
-# =========================================================
-# ⏱️ 10분 자동 로그아웃 로직 & 중국 시간(CST) 설정
-# =========================================================
-china_time = datetime.utcnow() + timedelta(hours=8)
-
-if st.session_state["logged_in"]:
-    if "last_active_time" in st.session_state:
-        if (china_time - st.session_state["last_active_time"]).total_seconds() > 600:
-            st.session_state["logged_in"] = False
-            st.session_state["current_user_email"] = ""
-            st.session_state["current_user_role"] = ""
-            st.session_state["current_user_name"] = ""
-            if "auth_ok" in st.query_params: del st.query_params["auth_ok"]
-            del st.session_state["last_active_time"]
-            st.session_state["auto_logout_alert"] = True
-            st.rerun()
-    st.session_state["last_active_time"] = china_time
-
-# =========================================================
-# 3. 다국어 텍스트 사전 및 언어 설정
-# =========================================================
-LANG_DICT = {
-    "한국어": {
-        "sys_title": "상해지사 실적 종합 분석 시스템",
-        "sys_sub": "飞迪商品检验（上海）有限公司 | 상해지사 사업팀",
-        "data_mgmt": "📁 데이터 관리",
-        "admin_upload": "공용 엑셀 업로드 (관리자 전용)",
-        "admin_caption": "💡 엑셀 교체는 관리자 권한이 필요합니다.",
-        "sync_success": "✅ 클라우드 영구 저장 및 동기화 완료!",
-        "shared_file_info": "📂 클라우드 최신 파일 연동 중",
-        "file_not_found": "분석할 엑셀 파일을 찾을 수 없습니다. 관리자 계정으로 업로드해 주세요.",
-        "page_select": "📑 분석 페이지 선택",
-        "cat_select": "📌 카테고리 선택",
-        "period_select": "⏱️ [BI] 실적 기간 선택",
-        "kpi_25": "📅 25년 총 실적",
-        "kpi_26": "🚀 26년 총 실적",
-        "kpi_diff": "📈 실적 증감액",
-        "kpi_rate": "📊 증감 퍼센트",
-        "kpi_diff_sub": "전년 대비 실적차",
-        "kpi_rate_sub": "전년 대비 성장률",
-        "pie_title_25": "2025년 사업별 실적 비중",
-        "pie_title_26": "2026년 사업별 실적 비중",
-        "unit": "원",
-        "welcome": "님 환영합니다.",
-        "role_label": "권한",
-        "role_admin": "관리자",
-        "role_bi": "접수 + BI",
-        "role_gen": "접수",
-        "account_info": "접속 계정",
-        "logout": "시스템 잠금 (로그아웃)",
-        "admin_menu": "🛡️ 관리자 권한",
-        "bi_tot": "BI_종합",
-        "bi_sh": "BI_상해",
-        "bi_gw": "BI_광주",
-        "center_compare_title": "마곡 본원 vs 오창 분원 거점별 실적 비교",
-        "center_pie_25": "2025년 거점별 실적 비중",
-        "center_pie_26": "2026년 거점별 실적 비중",
-        "center_growth": "마곡 본원 vs 오창 분원 요약 비교",
-        "magok_title": "마곡 본원 세부 사업별 실적 현황",
-        "ochang_title": "오창 분원 세부 사업별 실적 현황",
-        "all_cat_title": "전체 12대 사업별 상세 실적 현황",
-        "all_biz": "전체 사업 보기",
-        "all_vendor": "전체 협력사 보기",
-        "perf_status": " 실적 현황",
-        "login_log": "로그인 기록 로그",
-        "date_range": "날짜 및 기간 지정",
-        "download_csv": "📥 다운로드 (CSV)",
-        "no_record": "기록 없음",
-        "pages": {
-            "[접수기준] 종합 실적 현황": "[접수기준] 종합 실적 현황",
-            "[접수기준] 사업별 실적 현황": "[접수기준] 사업별 실적 현황",
-            "[접수기준] 바이어 실적 현황": "[접수기준] 바이어 실적 현황",
-            "[접수기준] 협력사 실적 현황": "[접수기준] 협력사 실적 현황",
-            "[BI_종합] 사업별 실적 현황": "[BI_종합] 사업별 실적 현황",
-            "[BI_상해] 사업별 실적 현황": "[BI_상해] 사업별 실적 현황",
-            "[BI_광주] 사업별 실적 현황": "[BI_광주] 사업별 실적 현황",
+# 시험항목별 전문 품질 개선 솔루션 매칭 함수
+def get_improvement_guide(item_name):
+    guides = {
+        "치수변화율": {
+            "cause": "편직·제직 및 텐터(Tenter) 가공 시 과도한 장력(Over-feeding 부족)으로 인한 잔류 응력 발생",
+            "action": "① 텐터 가공 시 오버피드(Over-feed) 비율 상향 ② 방축가공(Sanforizing) 또는 텀블 건조 공정 추가 ③ 재단 전 최소 24시간 이상 원단 자연 방치(Relaxation) 실시"
         },
-        "periods": {
-            "전체 총계 누계": "전체 총계 누계",
-            "사업 소계 누계": "사업 소계 누계",
-            "사업 소계 월계": "사업 소계 월계"
+        "필링": {
+            "cause": "단섬유(리오셀/울, 면 혼방 등) 방적사의 연수 부족, 조직 밀도 저하 및 표면 마찰 저항성 미흡",
+            "action": "① 원사 연수(Twist) 상향 및 코마사(Combed Yarn) 비율 확대 ② 편직·제직 밀도(Gauge) 상향 설계 ③ 항필링(Anti-Pilling) 특수 유연제 후가공 및 모소·효소 감량 처리 병행"
         },
-        "categories_map": {
-            "글로벌 바이어": "글로벌 바이어",
-            "패션잡화": "패션잡화",
-            "GB": "GB",
-            "제품평가": "제품평가"
-        }
-    },
-    "English (영어)": {
-        "sys_title": "Shanghai Branch Performance Analysis System",
-        "sys_sub": "FITI Testing & Research Institute Shanghai | Business Team",
-        "data_mgmt": "📁 Data Management",
-        "admin_upload": "Upload Public Excel (Admin Only)",
-        "admin_caption": "💡 Admin permission required for Excel replacement.",
-        "sync_success": "✅ Cloud permanent save & sync completed!",
-        "shared_file_info": "📂 Syncing latest cloud file",
-        "file_not_found": "Excel file not found. Please login as admin to upload.",
-        "page_select": "📑 Select Page",
-        "cat_select": "📌 Select Category",
-        "period_select": "⏱️ [BI] Period Select",
-        "kpi_25": "📅 '25 Total Performance",
-        "kpi_26": "🚀 '26 Total Performance",
-        "kpi_diff": "📈 Performance Diff",
-        "kpi_rate": "📊 Growth Rate",
-        "kpi_diff_sub": "YoY Performance Gap",
-        "kpi_rate_sub": "YoY Growth Rate",
-        "pie_title_25": "2025 Performance Share by Business",
-        "pie_title_26": "2026 Performance Share by Business",
-        "unit": "KRW",
-        "welcome": "Welcome,",
-        "role_label": "Role",
-        "role_admin": "Admin",
-        "role_bi": "Reception + BI",
-        "role_gen": "Reception",
-        "account_info": "Account",
-        "logout": "Lock System (Logout)",
-        "admin_menu": "🛡️ Admin Privileges",
-        "bi_tot": "BI_Total",
-        "bi_sh": "BI_Shanghai",
-        "bi_gw": "BI_Gwangju",
-        "center_compare_title": "Magok vs Ochang Performance Comparison",
-        "center_pie_25": "2025 Share by Center",
-        "center_pie_26": "2026 Share by Center",
-        "center_growth": "Magok vs Ochang Summary",
-        "magok_title": "Magok Detailed Performance",
-        "ochang_title": "Ochang Detailed Performance",
-        "all_cat_title": "All 12 Categories Detailed Performance",
-        "all_biz": "All Businesses",
-        "all_vendor": "All Vendors",
-        "perf_status": " Performance",
-        "login_log": "Login History Log",
-        "date_range": "Select Date Range",
-        "download_csv": "📥 Download (CSV)",
-        "no_record": "No records",
-        "pages": {
-            "[접수기준] 종합 실적 현황": "[Receipt Basis] Overall Performance",
-            "[접수기준] 사업별 실적 현황": "[Receipt Basis] Performance by Business",
-            "[접수기준] 바이어 실적 현황": "[Receipt Basis] Performance by Buyer",
-            "[접수기준] 협력사 실적 현황": "[Receipt Basis] Performance by Vendor",
-            "[BI_종합] 사업별 실적 현황": "[BI_Total] Performance by Business",
-            "[BI_상해] 사업별 실적 현황": "[BI_Shanghai] Performance by Business",
-            "[BI_광주] 사업별 실적 현황": "[BI_Gwangju] Performance by Business",
+        "흡습속건": {
+            "cause": "기능성 이형단면사 원사 비율 부족, 친수성 후가공제 도포 불균일 또는 발수/유연제 오사용",
+            "action": "① 흡습속건 전용 친수성 폴리우레탄·실리콘 가공제 패딩 농도 상향 ② 실리콘계 일반 유연제 사용 금지 ③ 원단 두께·조직 공극률 최적화"
         },
-        "periods": {
-            "전체 총계 누계": "Total Cumulative",
-            "사업 소계 누계": "Business Subtotal Cumulative",
-            "사업 소계 월계": "Business Subtotal Monthly"
+        "실미끄럼": {
+            "cause": "경사·위사 밀도 부족, 매끄러운 필라멘트 원사 사용 및 봉제 시접 여유분·땀수 부적합",
+            "action": "① 제직 밀도 상향 및 미끄럼 방지(Anti-Slip) 수지 후가공 처리 ② 봉제 땀수(SPI) 조정 및 시접 폭 확대, 오버록·파이핑 보강 봉제 적용"
         },
-        "categories_map": {
-            "글로벌 바이어": "Global Buyer",
-            "패션잡화": "Fashion & Misc",
-            "GB": "China GB",
-            "제품평가": "Product Inspection"
+        "땀견뢰도": {
+            "cause": "염색 후 수세(Soaping) 불충분으로 인한 미고착 잔류 염료 존재 및 고착제(Fixing Agent) 처리 미흡",
+            "action": "① 염색 완료 후 열탕 수세(Soaping) 공정 강화 ② 소재별 전용 고착제(Fixing Agent) 후처리 적용 ③ 농색 원단의 경우 승화 견뢰도가 우수한 염료로 교체"
+        },
+        "pH": {
+            "cause": "정련·표백·염색 공정에서 사용된 강산 또는 강알칼리 약품의 중화 및 수세 부족",
+            "action": "① 최종 수세 단계에서 유기산(초산·구연산 등) 중화 공정 실시 ② 건조 전 습윤 상태 원단의 간이 pH 체크리스트 의무화(pH 4.0~7.5 유지)"
+        },
+        "세탁견뢰도": {
+            "cause": "원단 섬유 조성과 맞지 않는 염료 선정, 열고정 온도 미달 및 이염 방지 처리 부족",
+            "action": "① 염료 고착 온도·시간 표준 준수 ② 배색 원단 조합 시 사전 이염 테스트 및 고착제 농도 상향 ③ 나일론·폴리 혼방 소재는 환원세정 필수 진행"
+        },
+        "마찰견뢰도": {
+            "cause": "원단 표면에 과도하게 잔류한 미고착 염료 및 나염(프린트) 바인더 경화 불량",
+            "action": "① 습·건마찰 개선용 특수 마찰견뢰도 증진제 패딩 처리 ② 안료 나염 시 바인더 배합 비율 상향 및 큐어링(열경화) 온도·시간 엄수"
+        },
+        "접촉냉감": {
+            "cause": "열전도율이 낮은 일반 원사 사용, 표면 평활성 부족 및 냉감 가공제 고착 미흡",
+            "action": "① 고열전도성 원사(나일론, 소로나, 아스킨 등) 혼용률 상향 ② 실켓·캘린더 가공으로 원단 표면 평활성 극대화 및 냉감 바인더 처리"
+        },
+        "자외선": {
+            "cause": "저밀도·얇은 조직(메쉬·시어 원단)으로 인한 빛 투과율 증가 및 UV 차단제 처리 부족",
+            "action": "① 원단 조직 밀도 상향 또는 이산화티타늄(TiO2) 함유 풀덜 원사 적용 ② 염색 후처리 단계에서 자외선 흡수제(UV Absorber) 동시 처리"
+        },
+        "폼알데하이드": {
+            "cause": "수지 가공제, 나염 바인더, 접착 심지 및 포장재에서 유래한 잔류 유리 폼알데하이드",
+            "action": "① 논포르말린(Non-Formalin) 인증 수지·바인더·접착제 사용 ② 가공 후 열풍 건조 및 충분한 수세·환기 공정 거친 후 밀폐 포장"
+        },
+        "납": {
+            "cause": "금속 부자재(단추·지퍼·리벳), PVC 코팅 원단 및 도료 내 중금속 기준치 초과",
+            "action": "① 무연(Lead-Free) 인증 부자재 원료로 즉시 교체 ② 원재료 단계에서 XRF(형광X선분석기) 사전 스크리닝 검사 의무화"
         }
     }
-}
+    for key, val in guides.items():
+        if key in item_name or item_name in key:
+            return val
+    return {
+        "cause": "원부자재 물성 기준 미달, 가공 공정 조건 편차 또는 완제품 출고 전 사전 품질 검증 누락",
+        "action": "① 불합격 로트(Lot) 즉시 격리 및 전수 선별 작업 실시 ② 원부자재 입고 단계 시험성적서(COA) 검증 강화 및 생산 공정 표준(SOP) 재정비"
+    }
 
-t = LANG_DICT.get(st.session_state["lang_select"], LANG_DICT["한국어"])
+# 인사이트 해석 박스 렌더링 헬퍼
+def render_insight_box(title, text, border_color="#3B82F6"):
+    html = (
+        f'<div style="background: #161B26; border: 1px solid #2D3748; border-left: 5px solid {border_color}; '
+        f'border-radius: 8px; padding: 14px 18px; margin-top: 12px; margin-bottom: 24px;">'
+        f'<div style="font-size: 13px; font-weight: 800; color: {border_color}; letter-spacing: 0.5px; margin-bottom: 4px;">'
+        f'💡 INTERPRETATION · {title}</div>'
+        f'<div style="font-size: 14px; color: #E2E8F0; line-height: 1.6;">{text}</div>'
+        f'</div>'
+    )
+    st.markdown(html, unsafe_allow_html=True)
 
-# =========================================================
-# 4. 스타일 및 디자인
-# =========================================================
-def inject_css(css_string):
-    try:
-        st.html(f"<style>{css_string}</style>")
-    except Exception:
-        st.markdown(f"<style>{css_string}</style>", unsafe_allow_html=True)
-
-main_css = """
-@import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css');
-html, body, [class*="css"] { font-family: 'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', system-ui, Roboto, sans-serif !important; }
-
-#MainMenu {visibility: hidden;}
-footer {visibility: hidden;}
-header {visibility: hidden;}
-
-section[data-testid="stSidebar"] { padding-top: 0rem !important; }
-section[data-testid="stSidebar"] div.block-container { padding-top: 0.1rem !important; padding-bottom: 0.4rem !important; }
-section[data-testid="stSidebar"] div.stExpander { margin-bottom: 0.1rem !important; }
-section[data-testid="stSidebar"] hr { margin: 0.2rem 0 !important; }
-div[data-testid="stSidebar"] div.stExpander button[kind="secondary"] { background-color: transparent !important; border: none !important; color: #334155 !important; padding: 0 !important; box-shadow: none !important; font-size: 13px !important; justify-content: flex-start !important; height: auto !important; min-height: 0 !important; margin-top: -2px !important; margin-bottom: -2px !important; }
-div[data-testid="stSidebar"] div.stExpander button[kind="secondary"]:hover { color: #2563EB !important; text-decoration: underline; }
-.fiti-header { background: linear-gradient(135deg, #002B5C 0%, #003876 100%); padding: 22px 28px; border-radius: 10px; display: flex; align-items: center; gap: 22px; color: #FFFFFF; margin-bottom: 22px; box-shadow: 0 4px 14px rgba(0, 43, 92, 0.18); }
-.fiti-logo-text { font-size: 28px; font-weight: 900; letter-spacing: -0.5px; border-right: 1.5px solid rgba(255, 255, 255, 0.25); padding-right: 22px; }
-.fiti-title-main { font-size: 21px; font-weight: 800; margin-bottom: 4px; letter-spacing: -0.3px; }
-.fiti-title-sub { font-size: 13px; color: #D0E1FD; font-weight: 400; }
-.kpi-card { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 12px; padding: 20px 22px; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.04); border-top: 4px solid #CBD5E1; }
-.kpi-title { font-size: 13px; font-weight: 600; color: #64748B; margin-bottom: 8px; }
-.kpi-num { font-size: 26px; font-weight: 800; color: #0F172A; letter-spacing: -0.5px; }
-.kpi-sub { font-size: 12px; color: #94A3B8; margin-top: 6px; }
-.kpi-badge { display: inline-block; padding: 3px 8px; border-radius: 6px; font-size: 12px; font-weight: 700; margin-top: 6px; }
-.sidebar-card-btn, .sidebar-card-btn-active { display: block; width: 100%; border-radius: 8px; text-align: center; font-size: 13px; padding: 6px 8px; margin-bottom: 2px; text-decoration: none; }
-"""
-inject_css(main_css)
-
-# =========================================================
-# 5. 상해 야경 테마 로그인 화면 (Supabase DB 연동)
-# =========================================================
-if not st.session_state["logged_in"]:
-    if st.session_state.get("auto_logout_alert"):
-        st.warning("⏱️ 10분 동안 활동이 없어 보안을 위해 자동으로 로그아웃되었습니다.")
-        st.session_state["auto_logout_alert"] = False
-
-    bg_image_path = "fiti_shanghai_bg.png"
-    if os.path.exists(bg_image_path):
-        with open(bg_image_path, "rb") as image_file:
-            encoded_string = base64.b64encode(image_file.read()).decode()
-        bg_css = f"background: linear-gradient(rgba(0, 15, 35, 0.4), rgba(0, 10, 25, 0.55)), url('data:image/png;base64,{encoded_string}') no-repeat center center fixed; background-size: cover;"
+# 3. 사이드바
+with st.sidebar:
+    st.title("⚙️ 데이터 업로드")
+    uploaded_file = st.file_uploader("품질 시험 데이터 엑셀 (.xlsx, .xls)", type=["xlsx", "xls"])
+    st.divider()
+    if supabase is None:
+        st.warning("⚠️ Supabase 미연결 (로컬 분석 모드)")
     else:
-        bg_css = "background: linear-gradient(135deg, #001E3D 0%, #000B1A 100%);"
+        st.success("🟢 Supabase 연동 완료")
 
-    login_css = f"""
-    .stMain {{ {bg_css} min-height: 100vh; }}
-    header {{visibility: hidden;}}
-    [data-testid="stForm"] {{ max-width: 420px !important; margin: 6vh auto !important; background: transparent !important; border: none !important; box-shadow: none !important; padding: 10px !important; }}
-    [data-testid="stForm"] [data-testid="stTextInput"] div[data-baseweb="input"] {{ width: 100% !important; background: rgba(255, 255, 255, 0.9) !important; border-radius: 8px !important; }}
-    [data-testid="stForm"] .stFormSubmitButton button {{ width: 100% !important; font-weight: 800 !important; font-size: 15px !important; background-color: #3B82F6 !important; color: #FFFFFF !important; border: none !important; border-radius: 8px !important; padding: 10px !important; }}
-    """
-    inject_css(login_css)
-    
-    with st.form("login_form"):
-        st.markdown("""
-        <div style="text-align: center; margin-bottom: 25px; color: #FFFFFF;">
-            <div style="font-size: 48px; font-weight: 900; margin-bottom: 6px;">FITI Shanghai</div>
-            <div style="font-size: 18px; font-weight: 800; margin-bottom: 4px;">상해지사 실적 종합 분석 시스템</div>
-            <div style="font-size: 13px; color: #38BDF8; font-weight: 600;">飞迪商品检验（上海）有限公司 | 상해지사 사업팀</div>
-        </div>
-        """, unsafe_allow_html=True)
-        
-        login_input_raw = st.text_input("아이디 또는 이메일", placeholder="예: gdhong", label_visibility="collapsed")
-        login_pw = st.text_input("비밀번호", type="password", placeholder="비밀번호 입력", label_visibility="collapsed")
-        if st.form_submit_button("시스템 로그인", use_container_width=True):
-            raw_val = login_input_raw.strip()
-            candidate_emails = [raw_val]
-            if raw_val and "@" not in raw_val:
-                candidate_emails.extend([f"{raw_val}@fiti.re.kr", f"{raw_val}@fitiglobal.com"])
-            
-            matched_email, user_record = None, None
-            for ce in candidate_emails:
-                if ce in st.session_state["user_db"]:
-                    matched_email = ce
-                    user_record = st.session_state["user_db"][ce]
-                    break
-            
-            if user_record and user_record["pw"] == login_pw.strip():
-                st.session_state["logged_in"] = True
-                st.session_state["current_user_email"] = matched_email
-                st.session_state["current_user_role"] = user_record["role"]
-                st.session_state["current_user_name"] = user_record["name"]
-                
-                new_log = {"time": china_time.strftime("%Y-%m-%d %H:%M:%S"), "email": matched_email, "name": user_record["name"], "status": "성공"}
-                append_login_history(new_log)
-                
-                st.query_params["auth_ok"] = "true"
-                st.rerun()
-            else:
-                new_log = {"time": china_time.strftime("%Y-%m-%d %H:%M:%S"), "email": raw_val if raw_val else "입력없음", "name": "미인증", "status": "실패"}
-                append_login_history(new_log)
-                st.error("아이디 또는 비밀번호가 일치하지 않습니다.")
-    st.stop()
-
-# =========================================================
-# 6. 상단 공식 배너
-# =========================================================
-welcome_str = f"Welcome, <b>{st.session_state['current_user_name']}</b>" if st.session_state["lang_select"] == "English (영어)" else f"<b>{st.session_state['current_user_name']}</b>{t['welcome']}"
-role_str = t['role_admin'] if st.session_state['current_user_role']=='admin' else (t['role_bi'] if st.session_state['current_user_role']=='bi_user' else t['role_gen'])
-
-st.markdown(f"""
-<div class="fiti-header">
-    <div class="fiti-logo-text">FITI</div>
-    <div style="flex-grow: 1;">
-        <div class="fiti-title-main">{t["sys_title"]}</div>
-        <div class="fiti-title-sub">{t["sys_sub"]}</div>
+# 4. 메인 헤더
+st.markdown("""
+<div style="display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #374151; padding-bottom: 14px; margin-bottom: 24px;">
+    <div>
+        <div style="font-size: 13px; font-weight: 700; color: #60A5FA; letter-spacing: 1.5px;">QUALITY ANALYTICS · TESTING INSIGHT REPORT</div>
+        <div style="font-size: 30px; font-weight: 900; color: #F9FAFB; margin-top: 4px;">📊 품질 시험 데이터 심층 통계 분석 리포트</div>
     </div>
-    <div style="text-align: right; font-size: 13px; color: #D0E1FD;">
-        {welcome_str}<br>
-        <span style="background: rgba(255,255,255,0.2); padding: 2px 8px; border-radius: 4px; font-size: 11px;">
-            {t['role_label']}: {role_str}
-        </span>
+    <div style="text-align: right; color: #9CA3AF; font-size: 13px;">
+        <strong>FITI Testing & Research Institute</strong><br>
+        BETTER STANDARDS, A BRIGHTER TOMORROW
     </div>
 </div>
 """, unsafe_allow_html=True)
 
-# =========================================================
-# 7. 파일 로드 (Supabase Storage 영구 저장소 최우선 로드)
-# =========================================================
-EXCEL_FILE = "performance_최신.xlsx"
-os.makedirs("downloads", exist_ok=True)
-LOCAL_EXCEL_PATH = os.path.join("downloads", EXCEL_FILE)
+if uploaded_file is not None:
+    try:
+        file_name = uploaded_file.name.lower()
+        engine = 'xlrd' if file_name.endswith('.xls') else 'openpyxl'
+        df = pd.read_excel(uploaded_file, engine=engine)
+        
+        # 컬럼 자동 탐색
+        status_col = find_col(df, ['판정', 'result', 'status', '합격', '결과']) or df.columns[0]
+        reason_col = find_col(df, ['시험항목', '사유', '불합격', '항목', 'reason', 'fail', 'item']) or (df.columns[1] if len(df.columns) > 1 else df.columns[0])
+        company_col = find_col(df, ['업체', '신청인', '협력사', '벤더', 'client', 'company', 'vendor']) or (df.columns[2] if len(df.columns) > 2 else df.columns[0])
+        
+        receipt_col = find_col(df, ['접수번호', '성적서번호', 'report', 'receipt', 'no'])
+        date_col = find_col(df, ['접수일', '의뢰일', '일자', 'date'])
+        category_col = find_col(df, ['품목', '아이템', '복종', '소분류', 'category', 'product'])
+        type_col = find_col(df, ['유형', '구분', '시험종류', '세부유형', 'type'])
+        standard_col = find_col(df, ['표준', '규격', '제품표준', 'standard', 'gb', 'fz'])
+        blend_col = find_col(df, ['혼용', '소재', '원단', '재질', 'blend', 'material'])
+        gender_col = find_col(df, ['성별', '라인', 'gender', 'line'])
 
-cloud_bytes = fetch_excel_from_supabase()
+        df_valid = df.copy()
+        df_valid[status_col] = df_valid[status_col].astype(str).str.strip()
+        
+        fail_keywords = ['불합격', 'fail', '不合格', '부적합', 'x']
+        pass_keywords = ['합격', 'pass', '合格', '적합', 'o']
+        
+        is_fail = df_valid[status_col].str.lower().apply(lambda x: any(kw in x for kw in fail_keywords) and '미' not in x)
+        is_pass = df_valid[status_col].str.lower().apply(lambda x: any(kw in x for kw in pass_keywords) and not any(f in x for f in fail_keywords))
+        
+        if (is_fail | is_pass).sum() > 0:
+            df_valid = df_valid[is_fail | is_pass].copy()
+            is_fail = is_fail.loc[df_valid.index]
+        
+        df_valid['IS_FAIL'] = is_fail
+        
+        # 시험항목명 정제
+        df_valid[reason_col] = (
+            df_valid[reason_col].astype(str)
+            .str.replace('일광견뢰도 : 제논아크법', '일광견뢰도', regex=False)
+            .str.replace('폼알데하이드 함유량=본원', '폼알데하이드', regex=False)
+            .str.replace('납(Pb) 함유량=본원', '납(Pb) 함유량', regex=False)
+            .str.strip()
+        )
+        df_valid[company_col] = df_valid[company_col].astype(str).str.strip()
 
-if cloud_bytes is not None:
-    raw_bytes = cloud_bytes
-    st.session_state["persistent_file_bytes"] = raw_bytes
-elif "persistent_file_bytes" in st.session_state:
-    raw_bytes = st.session_state["persistent_file_bytes"]
-elif os.path.exists(LOCAL_EXCEL_PATH):
-    with open(LOCAL_EXCEL_PATH, "rb") as f: raw_bytes = f.read()
-    st.session_state["persistent_file_bytes"] = raw_bytes
-elif os.path.exists(EXCEL_FILE):
-    with open(EXCEL_FILE, "rb") as f: raw_bytes = f.read()
-    st.session_state["persistent_file_bytes"] = raw_bytes
-else:
-    raw_bytes = None
+        total_item_rows = len(df_valid)
+        fail_item_rows = int(df_valid['IS_FAIL'].sum())
+        
+        if receipt_col and df_valid[receipt_col].nunique() > 1:
+            total_cases = int(df_valid[receipt_col].nunique())
+            fail_cases = int(df_valid[df_valid['IS_FAIL']][receipt_col].nunique())
+            unit_label = "접수 건"
+        else:
+            total_cases = total_item_rows
+            fail_cases = fail_item_rows
+            unit_label = "건"
+            
+        overall_fail_rate = (fail_cases / total_cases * 100) if total_cases > 0 else 0
+        total_vendors = int(df_valid[company_col].nunique())
+        df_fail = df_valid[df_valid['IS_FAIL']].copy()
 
-try:
-    temp_stream = io.BytesIO(raw_bytes)
-    total_sheets_count = len(pd.ExcelFile(temp_stream).sheet_names)
-except Exception:
-    total_sheets_count = 0
+        # 상단 Executive KPI 카드
+        st.markdown(f"""
+<div style="display: flex; gap: 16px; margin-bottom: 28px;">
+    <div style="flex: 1; background: #1F2937; padding: 20px; border-radius: 10px; border: 1px solid #374151; border-top: 4px solid #3B82F6;">
+        <div style="color: #9CA3AF; font-size: 13px; font-weight: 700;">총 시험 접수 ({unit_label})</div>
+        <div style="color: #F9FAFB; font-size: 30px; font-weight: 900; margin-top: 6px;">{total_cases:,}<span style="font-size: 15px; color: #9CA3AF; font-weight: 500;"> 건</span></div>
+        <div style="color: #60A5FA; font-size: 12px; margin-top: 4px;">총 시험 항목 행수: {total_item_rows:,}행</div>
+    </div>
+    <div style="flex: 1; background: #1F2937; padding: 20px; border-radius: 10px; border: 1px solid #374151; border-top: 4px solid #EF4444;">
+        <div style="color: #9CA3AF; font-size: 13px; font-weight: 700;">총 불합격 접수</div>
+        <div style="color: #EF4444; font-size: 30px; font-weight: 900; margin-top: 6px;">{fail_cases:,}<span style="font-size: 15px; color: #9CA3AF; font-weight: 500;"> 건</span></div>
+        <div style="color: #F87171; font-size: 12px; margin-top: 4px;">불합격 항목 발생: {fail_item_rows:,}건</div>
+    </div>
+    <div style="flex: 1; background: #1F2937; padding: 20px; border-radius: 10px; border: 1px solid #374151; border-top: 4px solid #F59E0B;">
+        <div style="color: #9CA3AF; font-size: 13px; font-weight: 700;">종합 불합격률 (FAIL RATE)</div>
+        <div style="color: #F59E0B; font-size: 30px; font-weight: 900; margin-top: 6px;">{overall_fail_rate:.1f}<span style="font-size: 18px;">%</span></div>
+        <div style="color: #FBBF24; font-size: 12px; margin-top: 4px;">전체 {total_cases:,}건 중 {fail_cases:,}건 불합격</div>
+    </div>
+    <div style="flex: 1; background: #1F2937; padding: 20px; border-radius: 10px; border: 1px solid #374151; border-top: 4px solid #10B981;">
+        <div style="color: #9CA3AF; font-size: 13px; font-weight: 700;">의뢰 신청업체(벤더)</div>
+        <div style="color: #10B981; font-size: 30px; font-weight: 900; margin-top: 6px;">{total_vendors:,}<span style="font-size: 15px; color: #9CA3AF; font-weight: 500;"> 개사</span></div>
+        <div style="color: #34D399; font-size: 12px; margin-top: 4px;">불합격 발생 업체: {df_fail[company_col].nunique():,}개사</div>
+    </div>
+</div>
+""", unsafe_allow_html=True)
 
-# =========================================================
-# 8. 사이드바 네비게이션
-# =========================================================
-if supabase:
-    st.sidebar.markdown(
-        '<div style="background-color:#DCFCE7; color:#166534; padding:6px 10px; border-radius:6px; font-size:12px; font-weight:700; text-align:center; margin-bottom:8px; border:1px solid #86EFAC;">🟢 Supabase DB 연결됨</div>',
-        unsafe_allow_html=True
-    )
-else:
-    st.sidebar.markdown(
-        '<div style="background-color:#FEE2E2; color:#991B1B; padding:6px 10px; border-radius:6px; font-size:12px; font-weight:700; text-align:center; margin-bottom:8px; border:1px solid #FCA5A5;">🔴 Supabase 연결 안됨</div>',
-        unsafe_allow_html=True
-    )
+        # 4개 심층 분석 탭 구성
+        tab1, tab2, tab3, tab4 = st.tabs([
+            "📈 1. 현황 및 주차별 추이",
+            "🎯 2. 리스크 집중 (항목·품목·표준)",
+            "🔬 3. 최다 불합격 항목 심층 분석",
+            "🏢 4. 신청업체별 현황 및 개선 가이드"
+        ])
 
-st.sidebar.selectbox("🌐 Language", ["한국어", "English (영어)"], key="lang_select", label_visibility="collapsed")
-current_lang_code = "en" if st.session_state["lang_select"] == "English (영어)" else "ko"
-# ✨ 수정: 불필요한 재렌더링을 막기 위해 값이 바뀔 때만 query_params 갱신
-if st.query_params.get("lang") != current_lang_code:
-    st.query_params["lang"] = current_lang_code
+        premium_colors = ['#3B82F6', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#EC4899', '#06B6D4', '#F97316', '#14B8A6', '#6366F1']
 
-user_role = st.session_state["current_user_role"]
-all_pages_keys = ["[접수기준] 종합 실적 현황", "[접수기준] 사업별 실적 현황", "[접수기준] 바이어 실적 현황", "[접수기준] 협력사 실적 현황"] if user_role == "general_user" else [
-    "[접수기준] 종합 실적 현황", "[접수기준] 사업별 실적 현황", "[접수기준] 바이어 실적 현황", "[접수기준] 협력사 실적 현황",
-    "[BI_종합] 사업별 실적 현황", "[BI_상해] 사업별 실적 현황", "[BI_광주] 사업별 실적 현황"
-]
-
-st.sidebar.markdown(f"#### {t['page_select']}")
-if "current_page" not in st.session_state or st.session_state["current_page"] not in all_pages_keys: st.session_state["current_page"] = all_pages_keys[0]
-
-for p_key in all_pages_keys:
-    is_active = (st.session_state["current_page"] == p_key)
-    display_name = t["pages"].get(p_key, p_key)
-    
-    if st.sidebar.button(
-        f"{'✅ ' if is_active else ''}{display_name}", 
-        type="primary" if is_active else "secondary", 
-        use_container_width=True, 
-        key=f"nav_{p_key}"
-    ):
-        st.session_state["current_page"] = p_key
-        st.rerun()
-
-page_menu = st.session_state["current_page"]
-kpi_container = st.sidebar.container()
-
-# =========================================================
-# 11. 사이드바 하단: [접속 계정] 및 [관리자 권한]
-# =========================================================
-st.sidebar.markdown("---")
-st.sidebar.markdown(f"👤 **{t['account_info']}**: {st.session_state['current_user_name']}")
-if st.sidebar.button(t['logout'], use_container_width=True):
-    for k in ["logged_in", "current_user_email", "current_user_role", "current_user_name"]: st.session_state[k] = ""
-    st.session_state["logged_in"] = False
-    if "auth_ok" in st.query_params: del st.query_params["auth_ok"]
-    st.rerun()
-
-if user_role in ["admin", "bi_user"]:
-    with st.sidebar.expander(t["admin_menu"], expanded=False):
-        st.markdown(f"##### {t['data_mgmt']}")
-        if st.session_state["current_user_role"] == "admin":
-            uploaded_file = st.file_uploader(t["admin_upload"], type=["xlsx", "csv"], label_visibility="collapsed")
-            if uploaded_file is not None:
-                # ✨ 무한 깜박임 해결: 이미 처리한 동일 파일인지 고유 서명으로 검사
-                file_sig = f"{uploaded_file.name}_{uploaded_file.size}"
-                if st.session_state.get("last_uploaded_sig") != file_sig:
-                    file_bytes = uploaded_file.getvalue()
-                    ok, err_msg = upload_excel_to_supabase(file_bytes)
-                    if ok:
-                        with open(LOCAL_EXCEL_PATH, "wb") as f: f.write(file_bytes)
-                        st.session_state["persistent_file_bytes"] = file_bytes
-                        st.session_state["last_uploaded_sig"] = file_sig
-                        st.cache_data.clear()
-                        st.rerun()
+        # ==============================================================================
+        # TAB 1: 현황 및 주차별 추이
+        # ==============================================================================
+        with tab1:
+            if fail_item_rows > 0:
+                col_t1, col_t2 = st.columns(2)
+                
+                with col_t1:
+                    if type_col:
+                        st.markdown("#### 📌 시험 세부유형별 불합격률 비교")
+                        if receipt_col:
+                            type_grp = df_valid.groupby(type_col).agg(
+                                접수건수=(receipt_col, 'nunique'),
+                                불합격건수=('IS_FAIL', lambda x: df_valid.loc[x.index][x][receipt_col].nunique())
+                            ).reset_index()
+                        else:
+                            type_grp = df_valid.groupby(type_col).agg(
+                                접수건수=('IS_FAIL', 'count'),
+                                불합격건수=('IS_FAIL', 'sum')
+                            ).reset_index()
+                        type_grp['불합격률(%)'] = (type_grp['불합격건수'] / type_grp['접수건수'] * 100).round(1)
+                        type_grp = type_grp.sort_values('불합격률(%)', ascending=True)
+                        type_grp['라벨'] = type_grp.apply(
+                            lambda r: f"{r['불합격률(%)']}% ({int(r['불합격건수'])}/{int(r['접수건수'])}건)", axis=1
+                        )
+                        
+                        fig_type = px.bar(
+                            type_grp, x='불합격률(%)', y=type_col, orientation='h',
+                            text='라벨', color='불합격률(%)', color_continuous_scale='Blues'
+                        )
+                        fig_type.update_traces(textposition='outside', textfont=dict(size=14, color='#F9FAFB', family='Arial Black'))
+                        fig_type.update_layout(
+                            template='plotly_dark', paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)',
+                            coloraxis_showscale=False, xaxis_title="불합격률 (%)", yaxis_title="",
+                            xaxis=dict(range=[0, max(type_grp['불합격률(%)']) * 1.35]),
+                            height=350, margin=dict(t=10, b=20, l=10, r=20)
+                        )
+                        st.plotly_chart(fig_type, use_container_width=True)
                     else:
-                        st.error(f"❌ 클라우드 저장 실패 (Storage 버킷/권한 확인): {err_msg}")
-                else:
-                    st.success(t["sync_success"])
-        else:
-            st.caption(t["admin_caption"])
-            
-        st.markdown(f"<p style='font-size:10px; color:#64748B; margin-top:-5px; margin-bottom:2px; white-space:nowrap;'>📂 파일 연동 중 (시트수: {total_sheets_count}개)</p>", unsafe_allow_html=True)
-            
-        st.markdown("---")
-        st.markdown("#### 👥 등록된 담당자 목록")
-        
-        cat_reception = {em: info for em, info in st.session_state["user_db"].items() if info["role"] == "general_user"}
-        cat_reception_bi = {em: info for em, info in st.session_state["user_db"].items() if info["role"] == "bi_user"}
-        cat_admin = {em: info for em, info in st.session_state["user_db"].items() if info["role"] == "admin"}
-        
-        st.markdown("<div style='margin-top: -5px; margin-bottom: 2px;'><b>[ 접수 ]</b></div>", unsafe_allow_html=True)
-        if cat_reception:
-            for em, info in cat_reception.items():
-                if st.button(f"• {info['name']} ({em})", key=f"btn_{em}", use_container_width=True):
-                    st.session_state["edit_target_email"] = em
-                    st.rerun()
-        else:
-            st.markdown("<div style='font-size:11px; margin-top: -5px; padding-left: 10px; color:gray;'>• 인원 없음</div>", unsafe_allow_html=True)
-            
-        st.markdown("<div style='margin-top: 5px; margin-bottom: 2px;'><b>[ 접수 + BI ]</b></div>", unsafe_allow_html=True)
-        if cat_reception_bi:
-            for em, info in cat_reception_bi.items():
-                if st.button(f"• {info['name']} ({em})", key=f"btn_{em}", use_container_width=True):
-                    st.session_state["edit_target_email"] = em
-                    st.rerun()
-        else:
-            st.markdown("<div style='font-size:11px; margin-top: -5px; padding-left: 10px; color:gray;'>• 인원 없음</div>", unsafe_allow_html=True)
-            
-        st.markdown("<div style='margin-top: 5px; margin-bottom: 2px;'><b>[ 관리자 ]</b></div>", unsafe_allow_html=True)
-        if cat_admin:
-            for em, info in cat_admin.items():
-                if st.button(f"• {info['name']} ({em})", key=f"btn_{em}", use_container_width=True):
-                    st.session_state["edit_target_email"] = em
-                    st.rerun()
-        else:
-            st.markdown("<div style='font-size:11px; margin-top: -5px; padding-left: 10px; color:gray;'>• 인원 없음</div>", unsafe_allow_html=True)
-            
-        st.markdown("---")
-        
-        edit_email = st.session_state.get("edit_target_email", None)
-        is_editing = edit_email is not None and edit_email in st.session_state["user_db"]
-        
-        if is_editing:
-            st.markdown(f"#### ✏️ 담당자 수정 ({edit_email})")
-            curr_info = st.session_state["user_db"][edit_email]
-            default_name, default_pw, curr_role = curr_info["name"], curr_info["pw"], curr_info["role"]
-            default_cat_idx = 0 if curr_role == "general_user" else (1 if curr_role == "bi_user" else 2)
-        else:
-            st.markdown("#### ➕ 담당자 추가")
-            default_name, default_pw, default_cat_idx = "", "", 0
+                        st.markdown("#### 📊 불합격 항목별 점유율 (5% 이하 기타 통합)")
+                        f_sum = df_fail[reason_col].value_counts().reset_index()
+                        f_sum.columns = ['항목', '건수']
+                        f_sum['비율'] = (f_sum['건수'] / fail_item_rows * 100).round(1)
+                        cond = f_sum['비율'] <= 5.0
+                        if cond.any():
+                            o_cnt = f_sum.loc[cond, '건수'].sum()
+                            others_row = pd.DataFrame([{'항목': '기타', '건수': o_cnt, '비율': round(o_cnt / fail_item_rows * 100, 1)}])
+                            f_pie = pd.concat([f_sum[~cond], others_row], ignore_index=True)
+                        else:
+                            f_pie = f_sum
+                        fig_p = px.pie(f_pie, names='항목', values='건수', hole=0.5, color_discrete_sequence=premium_colors)
+                        fig_p.update_traces(textposition='inside', textinfo='percent+label', textfont=dict(size=14, color='white'), sort=False)
+                        fig_p.update_layout(template='plotly_dark', paper_bgcolor='rgba(0,0,0,0)', height=350, margin=dict(t=10, b=10, l=0, r=0))
+                        st.plotly_chart(fig_p, use_container_width=True)
 
-        with st.form("add_user_form"):
-            new_email = st.text_input("아이디 또는 이메일", value=edit_email if is_editing else "", placeholder="예: gdhong", disabled=is_editing, label_visibility="collapsed")
-            new_name = st.text_input("담당자 성명", value=default_name, placeholder="홍길동", label_visibility="collapsed")
-            new_pw = st.text_input("비밀번호", value=default_pw, type="password", placeholder="비밀번호 입력", label_visibility="collapsed")
-            new_category = st.selectbox("권한", ["접수", "접수 + BI", "관리자"], index=default_cat_idx, label_visibility="collapsed")
-            
-            btn_label = "담당자 정보 수정" if is_editing else "담당자 등록"
-            if st.form_submit_button(btn_label, type="primary", use_container_width=True):
-                target_key = edit_email if is_editing else new_email.strip()
-                if target_key and new_pw.strip():
-                    if "@" not in target_key: target_key = f"{target_key}@fiti.re.kr"
-                    assigned_role = "general_user" if new_category == "접수" else ("bi_user" if new_category == "접수 + BI" else "admin")
-                    final_name = new_name.strip() if new_name.strip() else target_key
+                with col_t2:
+                    if gender_col:
+                        st.markdown("#### 🚻 성별 / 라인별 불합격률 격차")
+                        if receipt_col:
+                            gen_grp = df_valid.groupby(gender_col).agg(
+                                접수건수=(receipt_col, 'nunique'),
+                                불합격건수=('IS_FAIL', lambda x: df_valid.loc[x.index][x][receipt_col].nunique())
+                            ).reset_index()
+                        else:
+                            gen_grp = df_valid.groupby(gender_col).agg(
+                                접수건수=('IS_FAIL', 'count'),
+                                불합격건수=('IS_FAIL', 'sum')
+                            ).reset_index()
+                        gen_grp['불합격률(%)'] = (gen_grp['불합격건수'] / gen_grp['접수건수'] * 100).round(1)
+                        gen_grp['라벨'] = gen_grp.apply(
+                            lambda r: f"{r['불합격률(%)']}% ({int(r['불합격건수'])}/{int(r['접수건수'])})", axis=1
+                        )
+                        
+                        fig_gen = px.bar(
+                            gen_grp, x=gender_col, y='불합격률(%)', text='라벨',
+                            color=gender_col, color_discrete_sequence=['#3B82F6', '#EC4899', '#10B981']
+                        )
+                        fig_gen.update_traces(textposition='outside', textfont=dict(size=15, color='#F9FAFB', family='Arial Black'))
+                        fig_gen.update_layout(
+                            template='plotly_dark', paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)',
+                            showlegend=False, xaxis_title="", yaxis_title="불합격률 (%)",
+                            yaxis=dict(range=[0, max(gen_grp['불합격률(%)']) * 1.3]),
+                            height=350, margin=dict(t=10, b=20, l=10, r=10)
+                        )
+                        st.plotly_chart(fig_gen, use_container_width=True)
+                    else:
+                        st.markdown("#### 📈 불합격 발생 건수 상위 6개 항목")
+                        top6_r = df_fail[reason_col].value_counts().head(6).reset_index()
+                        top6_r.columns = ['항목', '건수']
+                        fig_r = px.bar(top6_r, x='건수', y='항목', orientation='h', text='건수', color='항목', color_discrete_sequence=premium_colors)
+                        fig_r.update_traces(textposition='outside', textfont=dict(size=14, color='#F9FAFB'))
+                        fig_r.update_layout(
+                            template='plotly_dark', paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)',
+                            showlegend=False, xaxis_title="", yaxis_title="",
+                            yaxis=dict(autorange="reversed"),
+                            xaxis=dict(range=[0, max(top6_r['건수']) * 1.25]),
+                            height=350, margin=dict(t=10, b=20, l=10, r=20)
+                        )
+                        st.plotly_chart(fig_r, use_container_width=True)
+
+                # 접수 주차별 불합격률 추이
+                if date_col:
+                    st.divider()
+                    st.markdown("#### 📅 접수 주차별 접수 건수 및 불합격률(%) 추이")
+                    df_date = df_valid.copy()
+                    df_date['parsed_date'] = pd.to_datetime(df_date[date_col], errors='coerce')
+                    df_date = df_date.dropna(subset=['parsed_date'])
                     
-                    ok, err_msg = upsert_single_user(target_key, new_pw.strip(), assigned_role, final_name)
-                    if ok:
-                        st.session_state["user_db"] = fetch_users_from_db()
-                        st.session_state["edit_target_email"] = None
-                        st.success(f"✅ {'수정' if is_editing else '등록'} 완료! (클라우드 영구 저장됨)")
-                        st.rerun()
-                    else:
-                        st.error(f"❌ 클라우드 DB 저장 실패 (Secrets의 API 키를 확인하세요): {err_msg}")
-                else:
-                    st.error("아이디와 비밀번호는 필수입니다.")
-        
-        if is_editing:
-            if st.button("➕ 신규 등록 모드로 전환", type="primary", use_container_width=True):
-                st.session_state["edit_target_email"] = None
-                st.rerun()
+                    if not df_date.empty:
+                        df_date['주차'] = df_date['parsed_date'].dt.to_period('W-SUN').apply(
+                            lambda r: f"{r.start_time.strftime('%m/%d')}~{r.end_time.strftime('%m/%d')}"
+                        )
+                        df_date['주차_정렬'] = df_date['parsed_date'].dt.to_period('W-SUN').apply(lambda r: r.start_time)
+                        
+                        if receipt_col:
+                            wk_grp = df_date.groupby(['주차_정렬', '주차']).agg(
+                                접수건수=(receipt_col, 'nunique'),
+                                불합격건수=('IS_FAIL', lambda x: df_date.loc[x.index][x][receipt_col].nunique())
+                            ).reset_index().sort_values('주차_정렬')
+                        else:
+                            wk_grp = df_date.groupby(['주차_정렬', '주차']).agg(
+                                접수건수=('IS_FAIL', 'count'),
+                                불합격건수=('IS_FAIL', 'sum')
+                            ).reset_index().sort_values('주차_정렬')
+                        
+                        wk_grp['불합격률(%)'] = (wk_grp['불합격건수'] / wk_grp['접수건수'] * 100).round(1)
+                        
+                        fig_wk = make_subplots(specs=[[{"secondary_y": True}]])
+                        fig_wk.add_trace(
+                            go.Bar(
+                                x=wk_grp['주차'], y=wk_grp['접수건수'], name="접수 건수(건)",
+                                marker_color="#3B82F6", opacity=0.7,
+                                text=wk_grp['접수건수'], textposition='inside', textfont=dict(color='white', size=14)
+                            ),
+                            secondary_y=False
+                        )
+                        fig_wk.add_trace(
+                            go.Scatter(
+                                x=wk_grp['주차'], y=wk_grp['불합격률(%)'], name="불합격률(%)",
+                                mode='lines+markers+text',
+                                line=dict(color='#F59E0B', width=4),
+                                marker=dict(size=10, color='#F59E0B'),
+                                text=wk_grp['불합격률(%)'].apply(lambda x: f"{x}%"),
+                                textposition='top center', textfont=dict(color='#FBBF24', size=15, family='Arial Black')
+                            ),
+                            secondary_y=True
+                        )
+                        fig_wk.update_layout(
+                            template='plotly_dark', paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)',
+                            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+                            height=420, margin=dict(t=40, b=20, l=20, r=20)
+                        )
+                        fig_wk.update_yaxes(title_text="접수 건수(건)", secondary_y=False, showgrid=False)
+                        fig_wk.update_yaxes(title_text="불합격률(%)", secondary_y=True, range=[0, max(wk_grp['불합격률(%)']) * 1.3])
+                        st.plotly_chart(fig_wk, use_container_width=True)
+                        
+                        max_wk = wk_grp.loc[wk_grp['불합격률(%)'].idxmax()]
+                        min_wk = wk_grp.loc[wk_grp['불합격률(%)'].idxmin()]
+                        insight_txt = (
+                            f"주차별 최고 불합격률은 <strong>{max_wk['주차']} 주차({max_wk['불합격률(%)']}%, "
+                            f"{int(max_wk['불합격건수'])}/{int(max_wk['접수건수'])}건)</strong>이며, "
+                            f"최저 불합격률은 <strong>{min_wk['주차']} 주차({min_wk['불합격률(%)']}%)</strong>로 나타났습니다."
+                        )
+                        render_insight_box("WEEKLY TREND", insight_txt)
 
-        target_delete_email = st.selectbox("삭제할 담당자 선택", ["선택하세요."] + list(st.session_state["user_db"].keys()), label_visibility="collapsed")
-        if st.button("선택한 담당자 삭제", type="primary", use_container_width=True):
-            if target_delete_email != "선택하세요.":
-                if target_delete_email == st.session_state["current_user_email"]:
-                    st.error("현재 로그인 중인 계정은 삭제 불가합니다.")
-                else:
-                    ok, err_msg = delete_user_db(target_delete_email)
-                    if ok:
-                        st.session_state["user_db"] = fetch_users_from_db()
-                        if st.session_state.get("edit_target_email") == target_delete_email:
-                            st.session_state["edit_target_email"] = None
-                        st.success("🗑️ 영구 삭제 완료!")
-                        st.rerun()
-                    else:
-                        st.error(f"❌ 삭제 실패: {err_msg}")
+        # ==============================================================================
+        # TAB 2: 리스크 집중 분석
+        # ==============================================================================
+        with tab2:
+            if fail_item_rows > 0:
+                st.markdown("#### 🎯 불합격 항목 분석: 발생 건수 vs 실시 대비 불합격률(%) & 누적 기여율")
+                st.markdown("<p style='color:#9CA3AF; font-size:13px;'>단순 불합격 건수뿐만 아니라 해당 항목의 전체 실시 건수 대비 실제 불합격률(%)과 파레토 누적 기여율을 함께 분석합니다.</p>", unsafe_allow_html=True)
+                
+                item_stats = df_valid.groupby(reason_col).agg(
+                    실시건수=('IS_FAIL', 'count'),
+                    불합격건수=('IS_FAIL', 'sum')
+                ).reset_index()
+                item_stats = item_stats[item_stats['불합격건수'] > 0].sort_values('불합격건수', ascending=False).reset_index(drop=True)
+                item_stats['실시대비_불합격률(%)'] = (item_stats['불합격건수'] / item_stats['실시건수'] * 100).round(1)
+                item_stats['누적불합격'] = item_stats['불합격건수'].cumsum()
+                item_stats['누적기여율(%)'] = (item_stats['누적불합격'] / fail_item_rows * 100).round(1)
+                
+                top10_stats = item_stats.head(10).copy()
+                top10_stats.insert(0, '순위', [f"{i+1}위" for i in range(len(top10_stats))])
+                
+                fig_pareto = make_subplots(specs=[[{"secondary_y": True}]])
+                fig_pareto.add_trace(
+                    go.Bar(
+                        x=top10_stats[reason_col], y=top10_stats['불합격건수'], name="불합격 건수(건)",
+                        marker_color="#3B82F6", text=top10_stats['불합격건수'], textposition='outside',
+                        textfont=dict(color='#F9FAFB', size=14, family='Arial Black')
+                    ),
+                    secondary_y=False
+                )
+                fig_pareto.add_trace(
+                    go.Scatter(
+                        x=top10_stats[reason_col], y=top10_stats['누적기여율(%)'], name="누적 기여율(%)",
+                        mode='lines+markers+text', line=dict(color='#EF4444', width=3), marker=dict(size=8),
+                        text=top10_stats['누적기여율(%)'].apply(lambda x: f"{x}%"), textposition='top center',
+                        textfont=dict(color='#F87171', size=13)
+                    ),
+                    secondary_y=True
+                )
+                fig_pareto.update_layout(
+                    template='plotly_dark', paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)',
+                    legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+                    height=430, margin=dict(t=40, b=20, l=10, r=10)
+                )
+                fig_pareto.update_yaxes(title_text="불합격 건수(건)", secondary_y=False, range=[0, max(top10_stats['불합격건수']) * 1.25])
+                fig_pareto.update_yaxes(title_text="누적 기여율(%)", secondary_y=True, range=[0, 115], showgrid=False)
+                st.plotly_chart(fig_pareto, use_container_width=True)
+                
+                display_cols = ['순위', reason_col, '실시건수', '불합격건수', '실시대비_불합격률(%)', '누적기여율(%)']
+                display_stats = top10_stats[display_cols].rename(columns={reason_col: '시험항목'})
+                st.dataframe(display_stats, use_container_width=True, hide_index=True)
 
-    with st.sidebar.expander(f"📋 {t.get('login_log', '로그인 기록 로그')}", expanded=False):
-        current_history = load_login_history()
-        if current_history:
-            df_log = pd.DataFrame(current_history)
-            df_log["time_obj"] = pd.to_datetime(df_log["time"])
-            df_log["날짜"] = df_log["time_obj"].dt.date
-            
-            min_date = df_log["날짜"].min()
-            max_date = df_log["날짜"].max()
-            
-            sel_date_range = st.date_input(t.get("date_range", "날짜 및 기간 지정"), value=(min_date, max_date), min_value=min_date, max_value=max_date)
-            
-            if isinstance(sel_date_range, tuple) and len(sel_date_range) == 2:
-                s_date, e_date = sel_date_range
-                f_log_df = df_log[(df_log["날짜"] >= s_date) & (df_log["날짜"] <= e_date)]
-            elif isinstance(sel_date_range, tuple) and len(sel_date_range) == 1:
-                s_date = sel_date_range[0]
-                f_log_df = df_log[df_log["날짜"] == s_date]
-            elif not isinstance(sel_date_range, tuple):
-                f_log_df = df_log[df_log["날짜"] == sel_date_range]
+                if len(top10_stats) >= 2:
+                    top2_share = top10_stats.iloc[1]['누적기여율(%)']
+                    high_rate_df = item_stats[item_stats['실시건수'] >= 10].sort_values('실시대비_불합격률(%)', ascending=False)
+                    high_rate_txt = ""
+                    if not high_rate_df.empty:
+                        hr = high_rate_df.iloc[0]
+                        high_rate_txt = (
+                            f" 또한, 실시 10건 이상 기준 <strong>실시 대비 불합격률 1위는 '{hr[reason_col]}' "
+                            f"({hr['실시대비_불합격률(%)']}%, {int(hr['불합격건수'])}/{int(hr['실시건수'])}건)</strong>입니다."
+                        )
+                    finding_txt = (
+                        f"전체 불합격 {fail_item_rows}건 중 <strong>상위 2개 항목('{top10_stats.iloc[0][reason_col]}' "
+                        f"{int(top10_stats.iloc[0]['불합격건수'])}건, '{top10_stats.iloc[1][reason_col]}' "
+                        f"{int(top10_stats.iloc[1]['불합격건수'])}건)에 전체의 {top2_share}%가 집중</strong>되어 있습니다.{high_rate_txt}"
+                    )
+                    render_insight_box("KEY FINDING", finding_txt, border_color="#EF4444")
+
+                col_c1, col_c2 = st.columns(2)
+                with col_c1:
+                    if category_col:
+                        st.divider()
+                        st.markdown("#### 👕 아이템(품목)별 불합격률 상위 (접수 5건 이상)")
+                        if receipt_col:
+                            cat_grp = df_valid.groupby(category_col).agg(
+                                접수건수=(receipt_col, 'nunique'),
+                                불합격건수=('IS_FAIL', lambda x: df_valid.loc[x.index][x][receipt_col].nunique())
+                            ).reset_index()
+                        else:
+                            cat_grp = df_valid.groupby(category_col).agg(
+                                접수건수=('IS_FAIL', 'count'),
+                                불합격건수=('IS_FAIL', 'sum')
+                            ).reset_index()
+                        cat_grp = cat_grp[cat_grp['접수건수'] >= 5].copy()
+                        if not cat_grp.empty:
+                            cat_grp['불합격률(%)'] = (cat_grp['불합격건수'] / cat_grp['접수건수'] * 100).round(1)
+                            cat_top = cat_grp.sort_values('불합격률(%)', ascending=False).head(10)
+                            cat_top['라벨'] = cat_top.apply(
+                                lambda r: f"{r['불합격률(%)']}% ({int(r['불합격건수'])}/{int(r['접수건수'])})", axis=1
+                            )
+                            
+                            fig_cat = px.bar(
+                                cat_top, x='불합격률(%)', y=category_col, orientation='h',
+                                text='라벨', color='불합격률(%)', color_continuous_scale='Reds'
+                            )
+                            fig_cat.update_traces(textposition='outside', textfont=dict(size=13, color='#F9FAFB'))
+                            fig_cat.update_layout(
+                                template='plotly_dark', paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)',
+                                coloraxis_showscale=False, xaxis_title="불합격률 (%)", yaxis_title="",
+                                yaxis=dict(autorange="reversed"),
+                                xaxis=dict(range=[0, max(cat_top['불합격률(%)']) * 1.35]),
+                                height=420, margin=dict(t=10, b=10, l=10, r=20)
+                            )
+                            st.plotly_chart(fig_cat, use_container_width=True)
+
+                with col_c2:
+                    if standard_col:
+                        st.divider()
+                        st.markdown("#### 📜 제품표준별 불합격률 상위 (접수 5건 이상)")
+                        if receipt_col:
+                            std_grp = df_valid.groupby(standard_col).agg(
+                                접수건수=(receipt_col, 'nunique'),
+                                불합격건수=('IS_FAIL', lambda x: df_valid.loc[x.index][x][receipt_col].nunique())
+                            ).reset_index()
+                        else:
+                            std_grp = df_valid.groupby(standard_col).agg(
+                                접수건수=('IS_FAIL', 'count'),
+                                불합격건수=('IS_FAIL', 'sum')
+                            ).reset_index()
+                        std_grp = std_grp[std_grp['접수건수'] >= 5].copy()
+                        if not std_grp.empty:
+                            std_grp['불합격률(%)'] = (std_grp['불합격건수'] / std_grp['접수건수'] * 100).round(1)
+                            std_top = std_grp.sort_values('불합격률(%)', ascending=False).head(10)
+                            std_top['라벨'] = std_top.apply(
+                                lambda r: f"{r['불합격률(%)']}% ({int(r['불합격건수'])}/{int(r['접수건수'])})", axis=1
+                            )
+                            
+                            fig_std = px.bar(
+                                std_top, x='불합격률(%)', y=standard_col, orientation='h',
+                                text='라벨', color='불합격률(%)', color_continuous_scale='Oranges'
+                            )
+                            fig_std.update_traces(textposition='outside', textfont=dict(size=13, color='#F9FAFB'))
+                            fig_std.update_layout(
+                                template='plotly_dark', paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)',
+                                coloraxis_showscale=False, xaxis_title="불합격률 (%)", yaxis_title="",
+                                yaxis=dict(autorange="reversed"),
+                                xaxis=dict(range=[0, max(std_top['불합격률(%)']) * 1.35]),
+                                height=420, margin=dict(t=10, b=10, l=10, r=20)
+                            )
+                            st.plotly_chart(fig_std, use_container_width=True)
+
+        # ==============================================================================
+        # TAB 3: 최다 불합격 항목 집중 분석
+        # ==============================================================================
+        with tab3:
+            if fail_item_rows > 0:
+                st.markdown("#### 🔬 최다 불합격 항목 심층 분석 (Drill-Down)")
+                top_items_list = item_stats[reason_col].head(5).tolist()
+                selected_item = st.selectbox("심층 분석할 주요 불합격 항목을 선택하세요 (기본값: 불합격 1위 항목)", top_items_list)
+                
+                df_sub = df_valid[df_valid[reason_col] == selected_item].copy()
+                sub_total = len(df_sub)
+                sub_fail = int(df_sub['IS_FAIL'].sum())
+                sub_rate = (sub_fail / sub_total * 100) if sub_total > 0 else 0
+                
+                st.markdown(f"""
+<div style="background: #1F2937; border-left: 6px solid #3B82F6; padding: 16px 22px; border-radius: 8px; margin-bottom: 20px;">
+    <span style="font-size: 20px; font-weight: 800; color: #F9FAFB;">「{selected_item}」 집중 분석</span>
+    <span style="margin-left: 16px; color: #F87171; font-weight: 700; font-size: 16px;">불합격률 {sub_rate:.1f}% (실시 {sub_total}건 중 불합격 {sub_fail}건)</span>
+</div>
+""", unsafe_allow_html=True)
+
+                d_col1, d_col2 = st.columns(2)
+                
+                with d_col1:
+                    target_dim = category_col if category_col else (blend_col if blend_col else None)
+                    dim_label = "품목별" if category_col else ("혼용 조합별" if blend_col else None)
+                    
+                    if target_dim:
+                        st.markdown(f"##### 📌 {dim_label} 「{selected_item}」 불합격률 (실시 2건 이상)")
+                        d_grp = df_sub.groupby(target_dim).agg(
+                            실시=('IS_FAIL', 'count'),
+                            불합격=('IS_FAIL', 'sum')
+                        ).reset_index()
+                        d_grp = d_grp[d_grp['실시'] >= 2].copy()
+                        if not d_grp.empty:
+                            d_grp['불합격률(%)'] = (d_grp['불합격'] / d_grp['실시'] * 100).round(1)
+                            d_grp = d_grp.sort_values(['불합격률(%)', '불합격'], ascending=[False, False]).head(8)
+                            d_grp['라벨'] = d_grp.apply(
+                                lambda r: f"{r['불합격률(%)']}% ({int(r['불합격'])}/{int(r['실시'])})", axis=1
+                            )
+                            
+                            fig_d1 = px.bar(
+                                d_grp, x='불합격률(%)', y=target_dim, orientation='h',
+                                text='라벨', color='불합격률(%)', color_continuous_scale='Blues'
+                            )
+                            fig_d1.update_traces(textposition='outside', textfont=dict(size=13, color='#F9FAFB'))
+                            fig_d1.update_layout(
+                                template='plotly_dark', paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)',
+                                coloraxis_showscale=False, xaxis_title="불합격률 (%)", yaxis_title="",
+                                yaxis=dict(autorange="reversed"),
+                                xaxis=dict(range=[0, max(d_grp['불합격률(%)']) * 1.35]),
+                                height=380, margin=dict(t=10, b=10, l=10, r=20)
+                            )
+                            st.plotly_chart(fig_d1, use_container_width=True)
+                        else:
+                            st.info("실시 2건 이상인 세부 항목 데이터가 부족합니다.")
+                    else:
+                        st.info("품목 또는 혼용률 컬럼이 엑셀에 포함되어 있으면 세부 교차 차트가 자동 생성됩니다.")
+
+                with d_col2:
+                    st.markdown(f"##### 🏢 신청업체별 「{selected_item}」 불합격 현황 (상위 8개사)")
+                    c_grp = df_sub.groupby(company_col).agg(
+                        실시=('IS_FAIL', 'count'),
+                        불합격=('IS_FAIL', 'sum')
+                    ).reset_index()
+                    c_grp = c_grp[c_grp['불합격'] > 0].copy()
+                    if not c_grp.empty:
+                        c_grp['불합격률(%)'] = (c_grp['불합격'] / c_grp['실시'] * 100).round(1)
+                        c_grp = c_grp.sort_values(['불합격', '불합격률(%)'], ascending=[False, False]).head(8)
+                        c_grp['라벨'] = c_grp.apply(
+                            lambda r: f"{int(r['불합격'])}건 ({r['불합격률(%)']}%)", axis=1
+                        )
+                        
+                        fig_d2 = px.bar(
+                            c_grp, x='불합격', y=company_col, orientation='h',
+                            text='라벨', color='불합격', color_continuous_scale='Teal'
+                        )
+                        fig_d2.update_traces(textposition='outside', textfont=dict(size=13, color='#F9FAFB'))
+                        fig_d2.update_layout(
+                            template='plotly_dark', paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)',
+                            coloraxis_showscale=False, xaxis_title="불합격 건수(건)", yaxis_title="",
+                            yaxis=dict(autorange="reversed"),
+                            xaxis=dict(range=[0, max(c_grp['불합격']) * 1.35]),
+                            height=380, margin=dict(t=10, b=10, l=10, r=20)
+                        )
+                        st.plotly_chart(fig_d2, use_container_width=True)
+
+                guide_sel = get_improvement_guide(selected_item)
+                action_txt = (
+                    f"<strong>▪ 주요 원인:</strong> {guide_sel['cause']}<br>"
+                    f"<strong>▪ 공정 개선 대책:</strong> {guide_sel['action']}"
+                )
+                render_insight_box(f"TECHNICAL ACTION GUIDE · {selected_item}", action_txt, border_color="#10B981")
+
+        # ==============================================================================
+        # TAB 4: 신청업체별 현황 및 전체 개선 가이드
+        # ==============================================================================
+        with tab4:
+            if fail_item_rows > 0:
+                st.markdown("#### 🏢 신청업체별 의뢰 물량 및 불합격률 현황 (접수 5건 이상 상위 15개사)")
+                if receipt_col:
+                    comp_all = df_valid.groupby(company_col).agg(
+                        총접수=(receipt_col, 'nunique'),
+                        불합격접수=('IS_FAIL', lambda x: df_valid.loc[x.index][x][receipt_col].nunique())
+                    ).reset_index()
+                else:
+                    comp_all = df_valid.groupby(company_col).agg(
+                        총접수=('IS_FAIL', 'count'),
+                        불합격접수=('IS_FAIL', 'sum')
+                    ).reset_index()
+                comp_all['불합격률(%)'] = (comp_all['불합격접수'] / comp_all['총접수'] * 100).round(1)
+                
+                comp_filtered = comp_all[comp_all['총접수'] >= 5].sort_values(
+                    ['불합격률(%)', '불합격접수'], ascending=[False, False]
+                ).head(15)
+                if comp_filtered.empty:
+                    comp_filtered = comp_all.sort_values('불합격접수', ascending=False).head(15)
+                
+                comp_filtered['라벨'] = comp_filtered.apply(
+                    lambda r: f"{r['불합격률(%)']}% ({int(r['불합격접수'])}/{int(r['총접수'])}건)", axis=1
+                )
+                
+                fig_comp_rate = px.bar(
+                    comp_filtered, x='불합격률(%)', y=company_col, orientation='h',
+                    text='라벨', color='불합격률(%)', color_continuous_scale='Reds'
+                )
+                fig_comp_rate.update_traces(textposition='outside', textfont=dict(size=14, color='#F9FAFB', family='Arial Black'))
+                fig_comp_rate.update_layout(
+                    template='plotly_dark', paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)',
+                    coloraxis_showscale=False, xaxis_title="불합격률 (%)", yaxis_title="",
+                    yaxis=dict(autorange="reversed", tickfont=dict(size=14)),
+                    xaxis=dict(range=[0, max(comp_filtered['불합격률(%)']) * 1.3]),
+                    height=520, margin=dict(t=10, b=20, l=10, r=30)
+                )
+                st.plotly_chart(fig_comp_rate, use_container_width=True)
+
+                st.divider()
+
+                # 전체 신청업체 불합격 순위 및 사유별 상세 내역
+                st.markdown("#### 📋 전체 신청업체 불합격 순위 및 사유별 상세 내역")
+                cross_tab = pd.crosstab(df_fail[company_col], df_fail[reason_col])
+                cross_tab['총 불합격 건수'] = cross_tab.sum(axis=1)
+                cross_tab = cross_tab.sort_values(by='총 불합격 건수', ascending=False)
+                
+                cross_tab.insert(0, '순위', [f"{i+1}위" for i in range(len(cross_tab))])
+                cols = ['순위', '총 불합격 건수'] + [c for c in cross_tab.columns if c not in ['순위', '총 불합격 건수']]
+                cross_tab = cross_tab[cols]
+                cross_tab_display = cross_tab.reset_index().rename(columns={company_col: '신청업체명'})
+                
+                html_table = """
+<style>
+    .qa-full-table { width: 100%; border-collapse: collapse; background-color: #111827; color: #F9FAFB; font-size: 13px; border: 1px solid #374151; }
+    .qa-full-table th { background-color: #1F2937; color: #F3F4F6; font-weight: 700; padding: 10px 4px; border: 1px solid #374151; text-align: center; line-height: 1.3; word-break: keep-all; }
+    .qa-full-table td { padding: 8px 4px; border: 1px solid #374151; text-align: center; }
+    .qa-full-table td.comp-col { text-align: left; padding-left: 10px; font-weight: 600; white-space: nowrap; }
+    .qa-full-table td.rank-col { font-weight: 700; color: #60A5FA; white-space: nowrap; }
+    .qa-full-table td.total-col { font-weight: 800; color: #F87171; background-color: rgba(239, 68, 68, 0.08); }
+    .qa-full-table tr:hover td { background-color: #1E293B; }
+    .zero-val { color: #4B5563; }
+    .nonzero-val { color: #F9FAFB; font-weight: 700; }
+</style>
+<div style="width: 100%; overflow-x: auto;">
+<table class="qa-full-table"><thead><tr>
+"""
+                for col in cross_tab_display.columns:
+                    html_table += f"<th>{wrap_header_2lines(col)}</th>"
+                html_table += "</tr></thead><tbody>"
+                
+                for _, row in cross_tab_display.iterrows():
+                    html_table += "<tr>"
+                    for col in cross_tab_display.columns:
+                        val = row[col]
+                        if col == '신청업체명':
+                            html_table += f"<td class='comp-col'>{val}</td>"
+                        elif col == '순위':
+                            html_table += f"<td class='rank-col'>{val}</td>"
+                        elif col == '총 불합격 건수':
+                            html_table += f"<td class='total-col'>{val}</td>"
+                        else:
+                            html_table += "<td class='zero-val'>0</td>" if val == 0 else f"<td class='nonzero-val'>{val}</td>"
+                    html_table += "</tr>"
+                html_table += "</tbody></table></div>"
+                st.markdown(html_table, unsafe_allow_html=True)
+
+                st.divider()
+
+                # 주요 불합격 항목별 품질 개선 가이드 (Top 10 기준)
+                st.markdown("### 🛠️ 주요 불합격 항목별 품질 개선 가이드 (Top 10 기준)")
+                top10_g = item_stats.head(10).reset_index(drop=True)
+                for i, row in top10_g.iterrows():
+                    item_name = row[reason_col]
+                    count = int(row['불합격건수'])
+                    rate = row['실시대비_불합격률(%)']
+                    guide = get_improvement_guide(item_name)
+                    badge_color = premium_colors[i % len(premium_colors)]
+                    
+                    card_html = (
+                        f'<div style="background: #1F2937; border: 1px solid #374151; border-left: 6px solid {badge_color}; '
+                        f'border-radius: 10px; padding: 18px 22px; margin-bottom: 14px;">'
+                        f'<div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">'
+                        f'<div style="font-size: 18px; font-weight: 800; color: #F9FAFB;">'
+                        f'<span style="color: {badge_color}; margin-right: 6px;">{i+1}위.</span> {item_name}</div>'
+                        f'<div style="background: rgba(239, 68, 68, 0.15); color: #F87171; padding: 4px 12px; '
+                        f'border-radius: 20px; font-size: 13px; font-weight: 700;">불합격 {count}건 (실시 대비 {rate}%)</div></div>'
+                        f'<div style="font-size: 14px; color: #D1D5DB; margin-bottom: 6px; line-height: 1.5;">'
+                        f'<strong style="color: #FBBF24;">▪ 주요 원인:</strong> {guide["cause"]}</div>'
+                        f'<div style="font-size: 14px; color: #E5E7EB; line-height: 1.6;">'
+                        f'<strong style="color: #34D399;">▪ 개선 대책:</strong> {guide["action"]}</div>'
+                        f'</div>'
+                    )
+                    st.markdown(card_html, unsafe_allow_html=True)
             else:
-                f_log_df = df_log
-                
-            f_log_df = f_log_df.sort_values("time_obj", ascending=False)
-            
-            st.dataframe(f_log_df[["time", "email", "name", "status"]], hide_index=True, use_container_width=True)
-            st.download_button(t.get("download_csv", "📥 다운로드 (CSV)"), data=f_log_df.to_csv(index=False).encode('utf-8-sig'), file_name=f"fiti_log_{china_time.strftime('%Y%m%d')}.csv", mime="text/csv", use_container_width=True)
-        else:
-            st.caption(t.get("no_record", "기록 없음"))
+                st.success("불합격 데이터가 존재하지 않습니다.")
 
-if not raw_bytes:
-    st.warning(t["file_not_found"])
-    st.stop()
-
-# =========================================================
-# 10. 초고속 데이터 파싱
-# =========================================================
-@st.cache_data
-def load_and_parse_all_data(file_bytes_val):
-    def clean_series(series):
-        cleaned = series.astype(str).str.replace(',', '').str.replace('₩', '').str.strip()
-        cleaned = cleaned.replace(['-', '–', '—', 'nan', 'NaN', 'None', ''], '0')
-        return pd.to_numeric(cleaned, errors='coerce').fillna(0)
-
-    stream = io.BytesIO(file_bytes_val)
-    excel_obj = pd.ExcelFile(stream)
-    all_sheets = excel_obj.sheet_names
-    total_sheets_count = len(all_sheets)
-    sheet_dict = {s.strip().lower().replace(" ", "").replace("_", ""): s for s in all_sheets}
-
-    def get_sheet(keywords):
-        for s_clean, orig_name in sheet_dict.items():
-            if all(k.lower().replace(" ", "").replace("_", "") in s_clean for k in keywords): return orig_name
-        return None
-
-    summary_sheet_name = get_sheet(["종합"]) or all_sheets[0]
-    raw_summary = pd.read_excel(stream, sheet_name=summary_sheet_name, header=None)
-    h_idx = next((idx for idx, row in raw_summary.iterrows() if "구분" in "".join(row.dropna().astype(str).tolist()) and any(k in "".join(row.dropna().astype(str).tolist()) for k in ["합계", "25", "26"])), 0)
-    
-    stream.seek(0)
-    df_summary = pd.read_excel(stream, sheet_name=summary_sheet_name, skiprows=h_idx)
-    for c in df_summary.columns:
-        if df_summary[c].dtype == object:
-            conv = pd.to_numeric(df_summary[c].astype(str).str.replace(',', '').str.strip(), errors='coerce')
-            if conv.notnull().mean() > 0.5: df_summary[c] = conv.fillna(0)
-
-    num_cols = df_summary.select_dtypes(include=['number']).columns.tolist()
-    col_25 = next((c for c in num_cols if "25" in str(c)), num_cols[0] if num_cols else None)
-    col_26 = next((c for c in num_cols if "26" in str(c)), num_cols[1] if len(num_cols) > 1 else num_cols[0])
-    
-    other_cols = [c for c in df_summary.columns if c not in num_cols]
-    cat_col = next((c for c in other_cols if any(k in "".join(df_summary[c].dropna().astype(str).tolist()) for k in ["패션잡화", "GB", "글로벌", "제품평가"])), other_cols[0] if other_cols else df_summary.columns[0])
-    sub_cat_col = other_cols[1] if len(other_cols) > 1 else None
-
-    df_summary[cat_col] = df_summary[cat_col].replace(r'^\s*$', pd.NA, regex=True)
-    df_summary["사업구분_채움"] = df_summary[cat_col].ffill()
-
-    def map_biz_category(val):
-        s = str(val).replace(" ", "").upper()
-        if "글로벌" in s or "GLOBAL" in s: return "글로벌 바이어"
-        elif "패션" in s or "잡화" in s or "KC" in s: return "패션잡화"
-        elif "GB" in s: return "GB"
-        elif "제품평가" in s or "INSPECTION" in s: return "제품평가"
-        return None
-
-    df_summary["표준사업구분"] = df_summary["사업구분_채움"].apply(map_biz_category)
-    calc_summary = df_summary[(~df_summary[cat_col].astype(str).str.strip().str.upper().str.contains(r"SUB\s*TOTAL|TOTAL|합계|소계", regex=True, na=False)) & (df_summary["표준사업구분"].notnull())].copy()
-    calc_summary["세부항목"] = calc_summary[sub_cat_col].fillna(calc_summary["표준사업구분"]).astype(str) if sub_cat_col else calc_summary["표준사업구분"]
-    
-    target_cats = ["글로벌 바이어", "패션잡화", "GB", "제품평가"]
-    summary_chart = calc_summary.groupby("표준사업구분", as_index=False)[[col_25, col_26]].sum()
-    summary_chart["정렬"] = summary_chart["표준사업구분"].apply(lambda x: target_cats.index(x) if x in target_cats else 99)
-    summary_chart = summary_chart.sort_values("정렬").reset_index(drop=True)
-
-    PART_MAP = {"패션잡화": [["kc"]], "GB": [["gb"]], "글로벌 바이어": [["global", "1"], ["global", "2"]], "제품평가": [["inspection", "원단"], ["inspection", "가먼트"]]}
-    part_cache, vendor_cache = {}, {}
-    
-    for cat in target_cats:
-        b_dfs, v_dfs = [], []
-        for kw in PART_MAP.get(cat, []):
-            sh_name = get_sheet(kw)
-            if not sh_name: continue
-            
-            stream.seek(0)
-            raw = pd.read_excel(stream, sheet_name=sh_name, header=None)
-            
-            pr, pc = next(((r, c) for r in range(min(20, len(raw))) for c in range(len(raw.columns)) if "행레이블" in str(raw.iat[r, c]).replace(" ", "")), (None, None))
-            if pr is not None:
-                sub_r = raw.iloc[pr:, pc:pc+6].copy().reset_index(drop=True)
-                sub_r.columns = [str(c).strip() for c in sub_r.iloc[0]]
-                sub_d = sub_r.iloc[1:].copy().reset_index(drop=True)
-                bc = sub_d.columns[0]
-                c25_b = next((c for c in sub_d.columns[1:] if "25" in str(c).replace(" ", "") and ("합계" in str(c) or "실적" in str(c))), None)
-                c26_b = next((c for c in sub_d.columns[1:] if "26" in str(c).replace(" ", "") and ("합계" in str(c) or "실적" in str(c))), None)
-                if c25_b and c26_b:
-                    p_rows = []
-                    for _, row in sub_d.iterrows():
-                        b_name = str(row[bc]).strip()
-                        if not b_name or b_name.lower() in ['nan', 'none']: continue
-                        if any(k in b_name.replace(" ", "") for k in ["총합계", "합계", "전체합계"]): break
-                        p_rows.append({"바이어명": b_name, "2025년 실적": clean_series(pd.Series([row[c25_b]])).iloc[0], "2026년 실적": clean_series(pd.Series([row[c26_b]])).iloc[0]})
-                    if p_rows: b_dfs.append(pd.DataFrame(p_rows))
-            
-            hr, b_c_idx, v_c_idx = None, None, None
-            for r in range(min(15, len(raw))):
-                r_vals = [str(x).strip().replace(" ", "") for x in raw.iloc[r].tolist()]
-                for c, val in enumerate(r_vals):
-                    if "업체명" in val or "협력사" in val: v_c_idx = c
-                    elif "바이어" in val: b_c_idx = c
-                if v_c_idx is not None: hr = r; break
-            if hr is not None and v_c_idx is not None:
-                stream.seek(0)
-                df_r = pd.read_excel(stream, sheet_name=sh_name, skiprows=hr)
-                v_c, b_c = df_r.columns[v_c_idx], df_r.columns[b_c_idx] if b_c_idx is not None and b_c_idx < len(df_r.columns) else None
-                c25_v = next((c for c in df_r.columns if "25" in str(c).replace(" ", "") and ("합계" in str(c) or "실적" in str(c))), None)
-                c26_v = next((c for c in df_r.columns if "26" in str(c).replace(" ", "") and ("합계" in str(c) or "실적" in str(c))), None)
-                if c25_v and c26_v:
-                    df_c = df_r.dropna(subset=[v_c]).copy()
-                    df_c = df_c[~df_c[v_c].astype(str).str.contains(r"소계|합계|TOTAL|총계", regex=True, na=False)]
-                    res = pd.DataFrame()
-                    res["협력사명"] = df_c[v_c].astype(str).str.strip()
-                    res["바이어명"] = df_c[b_c].astype(str).str.strip() if b_c else "기본"
-                    res["2025년 실적"], res["2026년 실적"] = clean_series(df_c[c25_v]), clean_series(df_c[c26_v])
-                    v_dfs.append(res[res["협력사명"] != ""])
-
-        part_cache[cat] = pd.concat(b_dfs, ignore_index=True).groupby("바이어명", as_index=False)[["2025년 실적", "2026년 실적"]].sum() if b_dfs else pd.DataFrame(columns=["바이어명", "2025년 실적", "2026년 실적"])
-        vendor_cache[cat] = pd.concat(v_dfs, ignore_index=True) if v_dfs else pd.DataFrame(columns=["협력사명", "바이어명", "2025년 실적", "2026년 실적"])
-
-    def parse_bi(branch_name):
-        s_k = branch_name.strip().lower().replace(" ", "").replace("_", "")
-        t_sn = None
-        for s_orig in all_sheets:
-            s_clean = s_orig.strip().lower().replace(" ", "").replace("_", "")
-            if s_k == "광주" and s_clean == "bi광주": t_sn = s_orig; break
-            elif s_k == "상해" and s_clean == "bi상해": t_sn = s_orig; break
-            elif s_k == "종합" and s_clean in ["bi종합", "bi"]: t_sn = s_orig; break
-            
-        if not t_sn:
-            for s_orig in all_sheets:
-                s_clean = s_orig.strip().lower().replace("_", "").replace(" ", "")
-                if s_k == "광주" and "광주" in s_clean and "상해" not in s_clean: t_sn = s_orig; break
-                elif s_k == "상해" and "상해" in s_clean and "광주" not in s_clean: t_sn = s_orig; break
-                elif s_k == "종합" and "bi" in s_clean and "광주" not in s_clean and "상해" not in s_clean: t_sn = s_orig; break
-
-        emp_kpi = {"25": 0, "26": 0, "diff": 0, "rate": 0.0}
-        emp_df = pd.DataFrame({"표준사업구분": FULL_BI_CATEGORIES, "2025년 실적": [0]*len(FULL_BI_CATEGORIES), "2026년 실적": [0]*len(FULL_BI_CATEGORIES), "증감률": [0.0]*len(FULL_BI_CATEGORIES)})
-        if not t_sn: return {"전체 총계 누계": emp_kpi, "사업 소계 누계": emp_kpi, "사업 소계 월계": emp_kpi}, {"누계": emp_df, "월계": emp_df}
-        
-        stream.seek(0)
-        raw = pd.read_excel(stream, sheet_name=t_sn, header=None)
-        m_25, m_26, m_r, c_25, c_26, c_r = None, None, None, None, None, None
-        for r in range(min(20, len(raw))):
-            for c in range(len(raw.columns)):
-                v = str(raw.iat[r, c]).strip().replace(" ", "")
-                if v == "월계" and m_25 is None: m_25, m_26, m_r = c, c+1, c+2
-                elif v == "누계" and c_25 is None: c_25, c_26, c_r = c, c+1, c+2
-        
-        tr_idx, sr_idx = None, None
-        for idx in range(len(raw)):
-            r_str = "".join(raw.iloc[idx].dropna().astype(str).tolist()).replace(" ", "")
-            if "전체총계" in r_str: tr_idx = idx
-            elif "사업소계" in r_str and sr_idx is None: sr_idx = idx
-
-        def ev(ri, c25i, c26i, ratei):
-            if ri is None or c25i is None or c25i >= len(raw.columns): return emp_kpi
-            try:
-                r = raw.iloc[ri]
-                v25, v26 = clean_series(pd.Series([r.iat[c25i]])).iloc[0]*1000, clean_series(pd.Series([r.iat[c26i]])).iloc[0]*1000
-                rt = clean_series(pd.Series([r.iat[ratei]])).iloc[0] if ratei < len(raw.columns) else 0.0
-                return {"25": v25, "26": v26, "diff": v26 - v25, "rate": rt if rt != 0 else (round((v26 - v25)/v25*100, 1) if v25 != 0 else 0.0)}
-            except: return emp_kpi
-
-        t_map = [
-            ("법정검사", ["법정검사", "법정"], "합계"), ("일반검사", ["일반검사", "일반"], "합계"), ("섬유내수(패션잡화)", ["패션잡화", "패션"], "소계"),
-            ("섬유내수(중국GB)", ["중국gb", "gb"], "소계"), ("섬유내수(단체/정부)", ["단체/정부", "단체", "정부"], "소계"), ("섬유수출", ["섬유수출", "수출"], "합계"),
-            ("연구용역", ["연구용역", "연구"], "합계"), ("제품인증(Q.SF)", ["제품인증", "q.sf", "sf"], "합계"), ("산업(토목+부품)", ["산업", "토목", "부품"], "합계"),
-            ("모빌리티(전장+의장)", ["모빌리티", "전장", "의장"], "합계"), ("환경(환경+측정기기)", ["환경", "측정"], "합계"), ("화학바이오(화학제품+생활안전)", ["화학", "바이오", "생활안전"], "합계")
-        ]
-
-        def bc(c25i, c26i, ratei):
-            res = []
-            for cat, kws, mt in t_map:
-                midx = None
-                if c25i is not None:
-                    for idx in range(len(raw)):
-                        txt = " ".join([str(raw.iat[idx, c]) for c in range(len(raw.columns))]).replace(" ", "").lower()
-                        if any(kw.lower().replace(" ", "") in txt for kw in kws) and mt in txt: midx = idx; break
-                if midx is not None:
-                    r = raw.iloc[midx]
-                    v25, v26 = clean_series(pd.Series([r.iat[c25i]])).iloc[0]*1000, clean_series(pd.Series([r.iat[c26i]])).iloc[0]*1000
-                    rt = clean_series(pd.Series([r.iat[ratei]])).iloc[0] if ratei < len(raw.columns) else 0.0
-                    if rt == 0.0 and v25 != 0: rt = round((v26 - v25)/v25*100, 1)
-                    res.append({"표준사업구분": cat, "2025년 실적": v25, "2026년 실적": v26, "증감률": rt})
-                else: res.append({"표준사업구분": cat, "2025년 실적": 0, "2026년 실적": 0, "증감률": 0.0})
-            return pd.DataFrame(res)
-
-        return {"전체 총계 누계": ev(tr_idx, c_25, c_26, c_r), "사업 소계 누계": ev(sr_idx, c_25, c_26, c_r), "사업 소계 월계": ev(sr_idx, m_25, m_26, m_r if m_r else c_r)}, {"누계": bc(c_25, c_26, c_r), "월계": bc(m_25, m_26, m_r)}
-
-    bi_tot_k, bi_tot_c = parse_bi("종합")
-    bi_sh_k, bi_sh_c = parse_bi("상해")
-    bi_gw_k, bi_gw_c = parse_bi("광주")
-
-    return {
-        "sheets": total_sheets_count, "summary_chart": summary_chart, "calc_summary": calc_summary, "col_25": col_25, "col_26": col_26,
-        "target_categories": target_cats, "part_data_cache": part_cache, "vendor_data_cache": vendor_cache,
-        "bi_tot_k": bi_tot_k, "bi_tot_c": bi_tot_c, "bi_sh_k": bi_sh_k, "bi_sh_c": bi_sh_c, "bi_gw_k": bi_gw_k, "bi_gw_c": bi_gw_c
-    }
-
-parsed_data = load_and_parse_all_data(raw_bytes)
-total_sheets_count = parsed_data["sheets"]
-summary_chart, calc_summary = parsed_data["summary_chart"], parsed_data["calc_summary"]
-col_25, col_26, target_categories = parsed_data["col_25"], parsed_data["col_26"], parsed_data["target_categories"]
-part_data_cache, vendor_data_cache = parsed_data["part_data_cache"], parsed_data["vendor_data_cache"]
-
-# =========================================================
-# 11. KPI 영역 채우기
-# =========================================================
-with kpi_container:
-    card_unit, display_period_name = t["unit"], t["periods"].get("전체 총계 누계", "전체 총계 누계")
-    if page_menu.startswith("[BI_"):
-        st.markdown("---")
-        st.markdown(f"#### {t['period_select']}")
-        bi_periods_keys = ["전체 총계 누계", "사업 소계 누계", "사업 소계 월계"]
-        
-        curr_p = st.session_state.get("bi_period_mode", bi_periods_keys[0])
-        for bp_key in bi_periods_keys:
-            is_p_active = (curr_p == bp_key)
-            disp_bp_key = t["periods"].get(bp_key, bp_key)
-            if st.button(
-                f"{'✅ ' if is_p_active else ''}{disp_bp_key}", 
-                type="primary" if is_p_active else "secondary", 
-                use_container_width=True, 
-                key=f"period_{bp_key}"
-            ):
-                st.session_state["bi_period_mode"] = bp_key
-                st.rerun()
-                
-        bi_period_mode = st.session_state.get("bi_period_mode", bi_periods_keys[0])
-        display_period_name = t["periods"].get(bi_period_mode, bi_period_mode)
-
-        t_kpi = parsed_data["bi_gw_k"] if "광주" in page_menu else (parsed_data["bi_sh_k"] if "상해" in page_menu else parsed_data["bi_tot_k"])
-        bi_pack = t_kpi.get(bi_period_mode, t_kpi["전체 총계 누계"])
-        total_25, total_26, diff_val, diff_rate = float(bi_pack["25"]), float(bi_pack["26"]), float(bi_pack["diff"]), float(bi_pack["rate"])
-        
-        bi_prefix = t.get("bi_gw", "BI_광주") if "광주" in page_menu else (t.get("bi_sh", "BI_상해") if "상해" in page_menu else t.get("bi_tot", "BI_종합"))
-        card_sub_desc = f"{bi_prefix} [{display_period_name}]"
-    else:
-        all_biz_str = t.get("all_biz", "전체 사업 보기")
-        sel_view = st.session_state.get("selected_biz_view", all_biz_str) if page_menu == "[접수기준] 사업별 실적 현황" else target_categories[0]
-        
-        logic_view = sel_view if sel_view in target_categories else "전체 사업 보기"
-        
-        if logic_view != "전체 사업 보기" and logic_view in target_categories:
-            t_row = summary_chart[summary_chart["표준사업구분"] == logic_view]
-            total_25, total_26 = float(t_row[col_25].sum()) if not t_row.empty else 0.0, float(t_row[col_26].sum()) if not t_row.empty else 0.0
-            card_sub_desc = f"[{t['categories_map'].get(logic_view, logic_view)}] Total"
-        else:
-            total_25, total_26 = float(summary_chart[col_25].sum()), float(summary_chart[col_26].sum())
-            card_sub_desc = "TOTAL Summary"
-        diff_val = total_26 - total_25
-        diff_rate = (diff_val / total_25 * 100) if total_25 != 0 else 0.0
-
-# =========================================================
-# 12. 상단 종합 KPI 카드 렌더링
-# =========================================================
-is_positive = diff_val >= 0
-diff_color, badge_bg, diff_sign = ("#E11D48", "#FFE4E6", "+") if is_positive else ("#2563EB", "#DBEAFE", "")
-c1, c2, c3, c4 = st.columns(4)
-
-with c1: st.markdown(f'<div class="kpi-card" style="border-top-color: #64748B;"><div class="kpi-title">{t["kpi_25"]}</div><div class="kpi-num">{total_25:,.0f} <span style="font-size:14px; font-weight:normal; color:#64748B;">{card_unit}</span></div><div class="kpi-sub">{card_sub_desc}</div></div>', unsafe_allow_html=True)
-with c2: st.markdown(f'<div class="kpi-card" style="border-top-color: #003876;"><div class="kpi-title">{t["kpi_26"]}</div><div class="kpi-num" style="color: #003876;">{total_26:,.0f} <span style="font-size:14px; font-weight:normal; color:#64748B;">{card_unit}</span></div><div class="kpi-sub">{card_sub_desc}</div></div>', unsafe_allow_html=True)
-with c3: st.markdown(f'<div class="kpi-card" style="border-top-color: {diff_color};"><div class="kpi-title">{t["kpi_diff"]}</div><div class="kpi-num" style="color: {diff_color};">{diff_sign}{diff_val:,.0f} <span style="font-size:14px; font-weight:normal; color:#64748B;">{card_unit}</span></div><span class="kpi-badge" style="background-color: {badge_bg}; color: {diff_color};">{t["kpi_diff_sub"]}</span></div>', unsafe_allow_html=True)
-with c4: st.markdown(f'<div class="kpi-card" style="border-top-color: {diff_color};"><div class="kpi-title">{t["kpi_rate"]}</div><div class="kpi-num" style="color: {diff_color};">{diff_sign}{diff_rate:0.1f}%</div><span class="kpi-badge" style="background-color: {badge_bg}; color: {diff_color};">{t["kpi_rate_sub"]}</span></div>', unsafe_allow_html=True)
-
-st.write("")
-st.markdown("---")
-
-# =========================================================
-# 13. 본문 렌더러 및 라우팅
-# =========================================================
-def wrap_text_for_axis(text, max_len=9):
-    text_str = str(text)
-    if len(text_str) <= max_len: return text_str
-    if '(' in text_str and ')' in text_str:
-        p = text_str.split('(')
-        return p[0].strip() + "<br>(" + p[1].strip()
-    words = text_str.split(' ')
-    if len(words) > 1:
-        mid = len(words) // 2
-        return " ".join(words[:mid]) + "<br>" + " ".join(words[mid:])
-    return text_str[:max_len] + "<br>" + text_str[max_len:]
-
-def render_fullwidth_vertical_dashboard(title_top, title_bottom, table_title, data_df, x_col_name, cat_order):
-    df = data_df.copy()
-    c25_t = col_25 if col_25 in df.columns else "2025년 실적"
-    c26_t = col_26 if col_26 in df.columns else "2026년 실적"
-    if "2025년 실적" not in df.columns and c25_t in df.columns: df["2025년 실적"] = df[c25_t]
-    if "2026년 실적" not in df.columns and c26_t in df.columns: df["2026년 실적"] = df[c26_t]
-    if "증감액" not in df.columns: df["증감액"] = df["2026년 실적"] - df["2025년 실적"]
-    if "증감률" not in df.columns or df["증감률"].isnull().all(): df["증감률"] = ((df["증감액"] / df["2025년 실적"].replace(0, pd.NA)) * 100).fillna(0.0)
-
-    disp_x = f"{x_col_name}_wrapped"
-    df[disp_x] = df[x_col_name].apply(lambda x: wrap_text_for_axis(x, 9))
-    w_order = [wrap_text_for_axis(c, 9) for c in cat_order]
-
-    def fmt_scale(val):
-        av = abs(val)
-        sign = "-" if val < 0 else ""
-        if av >= 1e8: return f"{sign}{av/1e8:.1f}억"
-        elif av >= 1e4: return f"{sign}{av/1e4:.0f}만"
-        return f"{val:,.0f}"
-
-    l25, l26, d_txt, d_col = [], [], [], []
-    for _, r in df.iterrows():
-        v25, v26, dv, rt = r["2025년 실적"], r["2026년 실적"], r["증감액"], r["증감률"]
-        l25.append(f"<span style='font-size:13px; font-weight:700;'>{fmt_scale(v25)}</span>")
-        rc = "#E11D48" if rt >= 0 else "#1D4ED8"
-        l26.append(f"<span style='font-size:14px; font-weight:800;'>{fmt_scale(v26)}</span><br><span style='font-size:12px; font-weight:700; color:{rc};'>({'+' if rt>0 else ''}{rt:0.1f}%)</span>")
-        dc = "#E11D48" if dv >= 0 else "#1D4ED8"
-        d_txt.append(f"<span style='font-size:14px; font-weight:800; color:{dc};'>{'+' if dv>0 else ''}{fmt_scale(dv)}</span><br><span style='font-size:12px; font-weight:700; color:{dc};'>({'+' if rt>0 else ''}{rt:0.1f}%)</span>")
-        d_col.append(dc)
-
-    st.subheader(title_top)
-    fig_b = go.Figure()
-    fig_b.add_trace(go.Bar(x=df[disp_x], y=df["2025년 실적"], name="2025", marker=dict(color="#94A3B8", cornerradius=6), text=l25, textposition="outside"))
-    fig_b.add_trace(go.Bar(x=df[disp_x], y=df["2026년 실적"], name="2026", marker=dict(color="#1D4ED8", cornerradius=6), text=l26, textposition="outside"))
-    fig_b.update_layout(height=520, yaxis=dict(rangemode='tozero', gridcolor="#F1F5F9"), xaxis=dict(categoryorder='array', categoryarray=w_order), template="plotly_white", margin=dict(t=40, b=40, l=10, r=10))
-    st.plotly_chart(fig_b, use_container_width=True)
-
-    st.write("")
-    st.markdown(f"##### {title_bottom}")
-    fig_d = go.Figure()
-    fig_d.add_trace(go.Bar(x=df[disp_x], y=df["증감액"], marker=dict(color=d_col, cornerradius=6), text=d_txt, textposition="outside"))
-    fig_d.update_layout(height=420, yaxis=dict(gridcolor="#F1F5F9", zerolinecolor="#CBD5E1"), xaxis=dict(categoryorder='array', categoryarray=w_order), template="plotly_white", margin=dict(t=20, b=40, l=10, r=10))
-    st.plotly_chart(fig_d, use_container_width=True)
-
-    st.write("")
-    st.markdown(f"##### 📋 {table_title}")
-    st.dataframe(pd.DataFrame({x_col_name: df[x_col_name], "2025년": df["2025년 실적"], "2026년": df["2026년 실적"], "증감액": df["증감액"], "증감률(%)": df["증감률"]}), hide_index=True, use_container_width=True)
-
-cur_page_disp = t["pages"].get(page_menu, page_menu)
-
-if page_menu == "[접수기준] 종합 실적 현황":
-    st.subheader(f"🥧 {cur_page_disp} - Share")
-    biz_colors = {"글로벌 바이어": "#2563EB", "패션잡화": "#F59E0B", "GB": "#10B981", "제품평가": "#8B5CF6"}
-    p_c1, p_c2 = st.columns(2)
-    with p_c1:
-        f_p25 = px.pie(summary_chart, names="표준사업구분", values=col_25, hole=0.6, title=t["pie_title_25"], category_orders={"표준사업구분": target_categories}, color="표준사업구분", color_discrete_map=biz_colors)
-        f_p25.update_traces(textposition='inside', textinfo='label+percent', textfont=dict(size=14, color="#FFFFFF", weight="bold"))
-        f_p25.update_layout(height=460, margin=dict(t=60, b=20, l=10, r=10), legend=dict(orientation="h", yanchor="bottom", y=-0.18, xanchor="center", x=0.5))
-        st.plotly_chart(f_p25, use_container_width=True)
-    with p_c2:
-        f_p26 = px.pie(summary_chart, names="표준사업구분", values=col_26, hole=0.6, title=t["pie_title_26"], category_orders={"표준사업구분": target_categories}, color="표준사업구분", color_discrete_map=biz_colors)
-        f_p26.update_traces(textposition='inside', textinfo='label+percent', textfont=dict(size=14, color="#FFFFFF", weight="bold"))
-        f_p26.update_layout(height=460, margin=dict(t=60, b=20, l=10, r=10), legend=dict(orientation="h", yanchor="bottom", y=-0.18, xanchor="center", x=0.5))
-        st.plotly_chart(f_p26, use_container_width=True)
-    st.write("")
-    st.markdown("---")
-    render_fullwidth_vertical_dashboard(f"📌 {cur_page_disp}", "📈 Business Performance Diff & Growth Rate", "Summary Table", summary_chart, "표준사업구분", target_categories)
-
-elif page_menu == "[접수기준] 사업별 실적 현황":
-    all_biz_str = t.get("all_biz", "전체 사업 보기")
-    sel_v = st.selectbox("Select Business:", [all_biz_str] + target_categories, key="sel_biz_v")
-    df_v = summary_chart.copy() if sel_v == all_biz_str else calc_summary[calc_summary["표준사업구분"] == sel_v].copy()
-    render_fullwidth_vertical_dashboard(f"🏢 {cur_page_disp} ({sel_v})", "📈 Detailed Performance Diff", "Detailed Summary Table", df_v.rename(columns={col_25: "2025년 실적", col_26: "2026년 실적"}), "표준사업구분" if sel_v == all_biz_str else "세부항목", target_categories if sel_v == all_biz_str else df_v["세부항목"].unique().tolist())
-
-elif page_menu == "[접수기준] 바이어 실적 현황":
-    sel_b = st.selectbox("Select Business:", target_categories, key="sel_t3_b")
-    b_df = part_data_cache.get(sel_b, pd.DataFrame())
-    if not b_df.empty:
-        valid_b = b_df[~b_df["바이어명"].isin(["-", "", "NAN"])].sort_values(by="2026년 실적", ascending=False).reset_index(drop=True)
-        render_fullwidth_vertical_dashboard(f"🤝 {cur_page_disp} ({sel_b})", "📈 Buyer Performance Diff", "Buyer Summary Table", valid_b.head(7), "바이어명", valid_b["바이어명"].head(7).tolist())
-
-elif page_menu == "[접수기준] 협력사 실적 현황":
-    c_b, c_v = st.columns([4, 6])
-    with c_b: s_b = st.selectbox("Select Business:", target_categories, key="t4_b")
-    v_df = vendor_data_cache.get(s_b, pd.DataFrame())
-    all_vendor_str = t.get("all_vendor", "전체 협력사 보기")
-    if not v_df.empty:
-        v_sum = v_df.groupby("협력사명", as_index=False)[["2025년 실적", "2026년 실적"]].sum().sort_values(by="2026년 실적", ascending=False).reset_index(drop=True)
-        with c_v: s_v = st.selectbox("Select Vendor:", [all_vendor_str] + v_sum["협력사명"].tolist(), key="t4_v")
-        disp_v = v_sum.head(6) if s_v == all_vendor_str else v_df[v_df["협력사명"] == s_v].groupby("바이어명", as_index=False)[["2025년 실적", "2026년 실적"]].sum()
-        perf_status_str = t.get("perf_status", " 실적 현황")
-        render_fullwidth_vertical_dashboard(f"🏢 {s_v}{perf_status_str}", "📈 Vendor Performance Diff", "Vendor Summary Table", disp_v, "협력사명" if s_v == all_vendor_str else "바이어명", disp_v["협력사명" if s_v == all_vendor_str else "바이어명"].tolist())
-
-elif page_menu.startswith("[BI_"):
-    if "광주" in page_menu:
-        chart_d = parsed_data["bi_gw_c"]["누계" if bi_period_mode == "전체 총계 누계" else ("월계" if "월계" in bi_period_mode else "누계")]
-        center_title_prefix = f"🏭 [{t.get('bi_gw', 'BI_광주')}]"
-    elif "상해" in page_menu:
-        chart_d = parsed_data["bi_sh_c"]["누계" if bi_period_mode == "전체 총계 누계" else ("월계" if "월계" in bi_period_mode else "누계")]
-        center_title_prefix = f"🏭 [{t.get('bi_sh', 'BI_상해')}]"
-    else:
-        chart_d = parsed_data["bi_tot_c"]["누계" if bi_period_mode == "전체 총계 누계" else ("월계" if "월계" in bi_period_mode else "누계")]
-        center_title_prefix = f"📊 [{t.get('bi_tot', 'BI_종합')}]"
-
-    mag_df = chart_d[chart_d["표준사업구분"].isin(MAGOK_CATEGORIES)].copy()
-    och_df = chart_d[chart_d["표준사업구분"].isin(OCHANG_CATEGORIES)].copy()
-
-    st.subheader(f"📍 {center_title_prefix} {t.get('center_compare_title', '마곡 본원 vs 오창 분원 거점별 실적 비교')} ({display_period_name})")
-    
-    mag_25 = mag_df["2025년 실적"].sum()
-    mag_26 = mag_df["2026년 실적"].sum()
-    och_25 = och_df["2025년 실적"].sum()
-    och_26 = och_df["2026년 실적"].sum()
-
-    c_pie_df = pd.DataFrame([
-        {"거점구분": "마곡 본원 (Magok)", "2025년 실적": mag_25, "2026년 실적": mag_26},
-        {"거점구분": "오창 분원 (Ochang)", "2025년 실적": och_25, "2026년 실적": och_26}
-    ])
-    
-    cp1, cp2 = st.columns(2)
-    ccol = {"마곡 본원 (Magok)": "#1D4ED8", "오창 분원 (Ochang)": "#10B981"}
-    with cp1:
-        fp1 = px.pie(c_pie_df, names="거점구분", values="2025년 실적", hole=0.6, title=t.get("center_pie_25", "2025년 거점별 실적 비중"), color="거점구분", color_discrete_map=ccol)
-        fp1.update_traces(textposition='inside', textinfo='label+percent', textfont=dict(size=14, color="#FFFFFF", weight="bold"))
-        fp1.update_layout(height=460, margin=dict(t=60, b=30, l=10, r=10), legend=dict(orientation="h", yanchor="bottom", y=-0.22, xanchor="center", x=0.5))
-        st.plotly_chart(fp1, use_container_width=True)
-    with cp2:
-        fp2 = px.pie(c_pie_df, names="거점구분", values="2026년 실적", hole=0.6, title=t.get("center_pie_26", "2026년 거점별 실적 비중"), color="거점구분", color_discrete_map=ccol)
-        fp2.update_traces(textposition='inside', textinfo='label+percent', textfont=dict(size=14, color="#FFFFFF", weight="bold"))
-        fp2.update_layout(height=460, margin=dict(t=60, b=30, l=10, r=10), legend=dict(orientation="h", yanchor="bottom", y=-0.22, xanchor="center", x=0.5))
-        st.plotly_chart(fp2, use_container_width=True)
-
-    st.write("")
-    st.markdown("---")
-    
-    center_comp_df = c_pie_df.copy()
-    center_comp_df["증감액"] = center_comp_df["2026년 실적"] - center_comp_df["2025년 실적"]
-    center_comp_df["증감률"] = ((center_comp_df["증감액"] / center_comp_df["2025년 실적"].replace(0, pd.NA)) * 100).fillna(0.0)
-    render_fullwidth_vertical_dashboard(f"{center_title_prefix} {t.get('center_growth', '마곡 본원 vs 오창 분원 요약 비교')}", "📈 Center Growth Comparison", "Magok & Ochang Summary Table", center_comp_df, "거점구분", ["마곡 본원 (Magok)", "오창 분원 (Ochang)"])
-
-    st.write("")
-    st.markdown("---")
-    render_fullwidth_vertical_dashboard(f"🏛️ {t.get('magok_title', '마곡 본원 세부 사업별 실적 현황')}", "📈 Magok Diff", "Magok Table", mag_df, "표준사업구분", MAGOK_CATEGORIES)
-    
-    st.write("")
-    st.markdown("---")
-    render_fullwidth_vertical_dashboard(f"🏭 {t.get('ochang_title', '오창 분원 세부 사업별 실적 현황')}", "📈 Ochang Diff", "Ochang Table", och_df, "표준사업구분", OCHANG_CATEGORIES)
-
-    st.write("")
-    st.markdown("---")
-    render_fullwidth_vertical_dashboard(f"{center_title_prefix} {t.get('all_cat_title', '전체 12대 사업별 상세 실적 현황')}", "📈 All Categories Performance Diff", "All Categories Detailed Summary Table", chart_d, "표준사업구분", FULL_BI_CATEGORIES)
+    except Exception as e:
+        st.error(f"데이터 처리 중 오류가 발생했습니다: {e}")
+else:
+    st.info("👈 좌측 상단의 사이드바를 열어 품질 시험 데이터 엑셀 파일을 업로드해 주세요.")
