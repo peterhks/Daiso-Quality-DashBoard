@@ -20,20 +20,40 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
-# 7번 탭 표 격자 간격 및 가독성 스타일
+# 7번 탭 다중행 에디터 스타일 (6줄 입력 및 4배 확장된 행 높이)
 st.markdown("""
 <style>
-    [data-testid="stDataEditor"] [role="gridcell"] {
-        min-height: 54px !important;
-        padding-top: 10px !important;
-        padding-bottom: 10px !important;
-        line-height: 1.5 !important;
-        font-size: 13.5px !important;
+    .guide-row-card {
+        background: #111827;
+        border: 1px solid #374151;
+        border-radius: 10px;
+        padding: 16px 18px 8px 18px;
+        margin-bottom: 16px;
     }
-    [data-testid="stDataEditor"] [role="columnheader"] {
-        min-height: 44px !important;
+    .guide-row-badge {
+        display: inline-block;
+        background: #1E3A8A;
+        color: #93C5FD;
+        font-size: 12px;
+        font-weight: 800;
+        padding: 3px 10px;
+        border-radius: 999px;
+        margin-bottom: 10px;
+    }
+    /* 텍스트 영역을 약 6줄 높이(~155px) 및 기존 행 대비 약 4배 세로 공간으로 확장 */
+    div[data-testid="stTextArea"] textarea {
+        min-height: 155px !important;
+        line-height: 1.55 !important;
         font-size: 13.5px !important;
-        font-weight: 700 !important;
+        padding: 12px 14px !important;
+        background-color: #1F2937 !important;
+        color: #F9FAFB !important;
+        border: 1px solid #4B5563 !important;
+        border-radius: 8px !important;
+        white-space: pre-wrap !important;
+    }
+    div[data-testid="stTextArea"] textarea:focus {
+        border-color: #3B82F6 !important;
     }
 </style>
 """, unsafe_allow_html=True)
@@ -81,62 +101,62 @@ DEFAULT_GUIDES_LIST = [
     {
         "시험항목": "땀견뢰도",
         "주요 원인": "염색 후 수세(Soaping) 불충분으로 인한 미고착 잔류 염료 존재 및 고착제(Fixing Agent) 처리 미흡",
-        "개선 대책": "① 염색 완료 후 충분한 열탕 수세(Soaping) 공정 강화 ② 원단 소재(면·폴리에스터·혼방)에 적합한 전용 고착제(Fixing Agent) 후처리 적용 ③ 농색(Dark Color) 원단의 경우 승화 견뢰도가 우수한 염료로 교체"
+        "개선 대책": "① 염색 완료 후 충분한 열탕 수세(Soaping) 공정 강화\n② 원단 소재(면·폴리에스터·혼방)에 적합한 전용 고착제(Fixing Agent) 후처리 적용\n③ 농색(Dark Color) 원단의 경우 승화 견뢰도가 우수한 염료로 교체"
     },
     {
         "시험항목": "pH",
         "주요 원인": "정련·표백·염색 공정에서 사용된 강산 또는 강알칼리(가성소다 등) 약품의 중화 및 수세 부족",
-        "개선 대책": "① 최종 수세 단계에서 유기산(초산·구연산 등)을 활용한 정확한 중화 공정(Neutralization) 실시 ② 건조 전 습윤 상태 원단의 간이 pH 체크리스트 의무화(중성 범위 pH 4.0~7.5 유지)"
+        "개선 대책": "① 최종 수세 단계에서 유기산(초산·구연산 등)을 활용한 정확한 중화 공정(Neutralization) 실시\n② 건조 전 습윤 상태 원단의 간이 pH 체크리스트 의무화(중성 범위 pH 4.0~7.5 유지)"
     },
     {
         "시험항목": "필링",
         "주요 원인": "단섬유(Staple Fiber) 방적사의 꼬임(연수) 부족, 조직 밀도 저하 및 표면 마찰 저항성 미흡",
-        "개선 대책": "① 원사 연수(Twist) 상향 조정 및 코마사(Combed Yarn) 등 장섬유 비율 확대 ② 편직·제직 밀도(Gauge) 상향 설계 ③ 항필링(Anti-Pilling) 특수 유연제 후가공 및 모소(Singeing)·효소 감량 처리 병행"
+        "개선 대책": "① 원사 연수(Twist) 상향 조정 및 코마사(Combed Yarn) 등 장섬유 비율 확대\n② 편직·제직 밀도(Gauge) 상향 설계\n③ 항필링(Anti-Pilling) 특수 유연제 후가공 및 모소(Singeing)·효소 감량 처리 병행"
     },
     {
         "시험항목": "세탁견뢰도",
         "주요 원인": "원단 섬유 조성과 맞지 않는 염료 선정, 열처리(열고정) 온도 미달 및 이염(Staining) 방지 처리 부족",
-        "개선 대책": "① 반응성 염료 또는 분산 염료의 고착 온도·시간 표준 준수 ② 배색 원단(흰색+농색) 조합 시 사전 이염 테스트 및 고착제 농도 상향 ③ 나일론·폴리 혼방 소재는 환원세정(Reduction Clearing) 필수 진행"
+        "개선 대책": "① 반응성 염료 또는 분산 염료의 고착 온도·시간 표준 준수\n② 배색 원단(흰색+농색) 조합 시 사전 이염 테스트 및 고착제 농도 상향\n③ 나일론·폴리 혼방 소재는 환원세정(Reduction Clearing) 필수 진행"
     },
     {
         "시험항목": "마찰견뢰도",
         "주요 원인": "원단 표면에 과도하게 잔류한 미고착 염료 및 나염(프린트) 바인더 경화 불량",
-        "개선 대책": "① 습마찰 및 건마찰 개선용 특수 실리콘·우레탄계 마찰견뢰도 증진제 패딩(Padding) 처리 ② 안료 나염 시 바인더 배합 비율 상향 및 큐어링(열경화) 온도·시간 엄수"
+        "개선 대책": "① 습마찰 및 건마찰 개선용 특수 실리콘·우레탄계 마찰견뢰도 증진제 패딩(Padding) 처리\n② 안료 나염 시 바인더 배합 비율 상향 및 큐어링(열경화) 온도·시간 엄수"
     },
     {
         "시험항목": "세탁치수변화율",
         "주요 원인": "편직·제직 및 텐터(Tenter) 가공 시 과도한 장력(Over-feeding 부족)으로 인한 잔류 응력 발생",
-        "개선 대책": "① 텐터 가공 시 오버피드(Over-feed) 비율을 높여 원단 수축 여유분 확보 ② 방축가공(Sanforizing) 또는 텀블 건조(Pre-shrinking) 공정 추가 ③ 재단 전 최소 24시간 이상 원단 자연 방치(Relaxation) 실시"
+        "개선 대책": "① 텐터 가공 시 오버피드(Over-feed) 비율을 높여 원단 수축 여유분 확보\n② 방축가공(Sanforizing) 또는 텀블 건조(Pre-shrinking) 공정 추가\n③ 재단 전 최소 24시간 이상 원단 자연 방치(Relaxation) 실시"
     },
     {
         "시험항목": "일광견뢰도",
         "주요 원인": "자외선(UV)에 취약한 형광증백제 또는 저견뢰도 염료 사용(특히 파스텔·형광·연한 색상)",
-        "개선 대책": "① 일광 견뢰도 등급(4급 이상)이 검증된 내광성 전용 염료로 처방 변경 ② 염색 후처리 단계에서 자외선 흡수제(UV Absorber) 동시 처리"
+        "개선 대책": "① 일광 견뢰도 등급(4급 이상)이 검증된 내광성 전용 염료로 처방 변경\n② 염색 후처리 단계에서 자외선 흡수제(UV Absorber) 동시 처리"
     },
     {
         "시험항목": "폼알데하이드",
         "주요 원인": "구김 방지(수지 가공), 나염 바인더, 접착 심지 및 포장재에서 유래한 잔류 유리 폼알데하이드",
-        "개선 대책": "① 논포르말린(Non-Formalin) 또는 초저포르말린 인증 수지·바인더·접착제 사용 ② 가공 후 열풍 건조 및 충분한 수세·환기 공정 거친 후 밀폐 포장"
+        "개선 대책": "① 논포르말린(Non-Formalin) 또는 초저포르말린 인증 수지·바인더·접착제 사용\n② 가공 후 열풍 건조 및 충분한 수세·환기 공정 거친 후 밀폐 포장"
     },
     {
         "시험항목": "납(Pb) 함유량",
         "주요 원인": "금속 부자재(단추·지퍼·리벳), PVC 코팅 원단, 도료(페인트) 및 안료 내 중금속 기준치 초과",
-        "개선 대책": "① 무연(Lead-Free) 인증을 받은 검증된 부자재 협력사 원료로 즉시 교체 ② 도금·코팅 전 원재료 단계에서 XRF(형광X선분석기) 사전 스크리닝 검사 의무화"
+        "개선 대책": "① 무연(Lead-Free) 인증을 받은 검증된 부자재 협력사 원료로 즉시 교체\n② 도금·코팅 전 원재료 단계에서 XRF(형광X선분석기) 사전 스크리닝 검사 의무화"
     },
     {
         "시험항목": "굽힘강도",
         "주요 원인": "제품 구조 설계상 하중 집중 부위의 두께 부족, 재질 강성 미달 및 사출 성형 조건 불량",
-        "개선 대책": "① 하중이 가해지는 연결부·프레임의 리브(Rib) 보강 설계 및 살두께 증대 ② 내충격성·강성이 우수한 엔지니어링 플라스틱 또는 고강도 합금 소재로 변경"
+        "개선 대책": "① 하중이 가해지는 연결부·프레임의 리브(Rib) 보강 설계 및 살두께 증대\n② 내충격성·강성이 우수한 엔지니어링 플라스틱 또는 고강도 합금 소재로 변경"
     },
     {
         "시험항목": "손잡이와 대의 강도",
         "주요 원인": "손잡이와 본체(대) 결합부의 용접·리벳·나사 체결 강도 부족 및 접합 면적 협소",
-        "개선 대책": "① 접합부 이중 리벳 체결 또는 용접 비드 두께 강화 ② 손잡이 삽입 깊이 연장 및 연결 브라켓 보강 구조 적용"
+        "개선 대책": "① 접합부 이중 리벳 체결 또는 용접 비드 두께 강화\n② 손잡이 삽입 깊이 연장 및 연결 브라켓 보강 구조 적용"
     },
     {
         "시험항목": "손세탁 후 외관",
         "주요 원인": "심지 박리, 부자재 탈락·변색, 봉제선 울음(Puckering) 및 원단 표면 보풀·변형 발생",
-        "개선 대책": "① 접착 심지 프레스 온도·압력·시간 표준화 및 세탁 내구성 테스트 ② 봉제 장력 완화 및 번수 조정으로 봉제선 울음 방지"
+        "개선 대책": "① 접착 심지 프레스 온도·압력·시간 표준화 및 세탁 내구성 테스트\n② 봉제 장력 완화 및 번수 조정으로 봉제선 울음 방지"
     }
 ]
 
@@ -156,7 +176,7 @@ def get_improvement_guide(item_name):
             return {"cause": str(row.get("주요 원인", "")).strip(), "action": str(row.get("개선 대책", "")).strip()}
     return {
         "cause": "원부자재 물성 기준 미달, 가공 공정 조건 편차 또는 완제품 출고 전 사전 품질 검증 누락",
-        "action": "① 불합격 로트(Lot) 즉시 격리 및 전수 선별 작업 실시 ② 원부자재 입고 단계 시험성적서(COA) 검증 강화 및 생산 공정 표준(SOP) 재정비"
+        "action": "① 불합격 로트(Lot) 즉시 격리 및 전수 선별 작업 실시\n② 원부자재 입고 단계 시험성적서(COA) 검증 강화 및 생산 공정 표준(SOP) 재정비"
     }
 
 def wrap_header_2lines(text):
@@ -480,13 +500,13 @@ def build_visual_pptx(category_title, total_rows, pass_count, fail_count, fail_r
         gp1.font.color.rgb = NAVY
 
         gp2 = gtf.add_paragraph()
-        gp2.text = f"▪ 원인: {g['cause']}"
+        gp2.text = f"▪ 원인: {g['cause'].replace(chr(10), ' ')}"
         gp2.font.size = Pt(11)
         gp2.font.color.rgb = SLATE_DARK
         gp2.space_before = Pt(6)
 
         gp3 = gtf.add_paragraph()
-        gp3.text = f"▪ 대책: {g['action']}"
+        gp3.text = f"▪ 대책: {g['action'].replace(chr(10), ' ')}"
         gp3.font.size = Pt(11)
         gp3.font.bold = True
         gp3.font.color.rgb = GREEN
@@ -530,11 +550,13 @@ def build_onepage_infographic_html(category_title, total_rows, pass_count, fail_
     for i, r in top10_reasons.head(3).iterrows():
         nm = r['불합격 항목']
         g = get_improvement_guide(nm)
+        c_txt = g['cause'].replace('\n', ' ')
+        a_txt = g['action'].replace('\n', ' ')
         capa_html += f"""
         <div style="background:#F8FAFC; border:1px solid #CBD5E1; border-left:4px solid #10B981; border-radius:6px; padding:8px 12px; margin-bottom:8px;">
             <div style="font-size:12px; font-weight:800; color:#0F172A;">{i+1}위. {nm} ({int(r['발생 건수'])}건)</div>
-            <div style="font-size:11px; color:#334155; margin-top:2px;"><strong>원인:</strong> {g['cause']}</div>
-            <div style="font-size:11px; color:#065F46; margin-top:2px;"><strong>대책:</strong> {g['action']}</div>
+            <div style="font-size:11px; color:#334155; margin-top:2px;"><strong>원인:</strong> {c_txt}</div>
+            <div style="font-size:11px; color:#065F46; margin-top:2px;"><strong>대책:</strong> {a_txt}</div>
         </div>
         """
 
@@ -637,6 +659,8 @@ def build_vendor_custom_report(category_title, vendor_name, df_vendor_all, df_ve
         cnt = int(r['발생 건수'])
         shr = r['비중(%)']
         g = get_improvement_guide(nm)
+        c_html = g['cause'].replace('\n', '<br>')
+        a_html = g['action'].replace('\n', '<br>')
         reason_rows += f"<tr><td style='font-weight:700; color:#1E3A8A;'>{i+1}위</td><td style='text-align:left; font-weight:700;'>{nm}</td><td style='color:#DC2626; font-weight:800;'>{cnt}건</td><td>{shr}%</td></tr>"
         capa_cards += f"""
         <div style="border:1px solid #CBD5E1; border-left:5px solid #2563EB; border-radius:8px; padding:14px 18px; margin-bottom:12px; background:#F8FAFC; page-break-inside:avoid;">
@@ -644,8 +668,8 @@ def build_vendor_custom_report(category_title, vendor_name, df_vendor_all, df_ve
                 <strong style="font-size:15px; color:#0F172A;">[{i+1}순위 시정항목] {nm}</strong>
                 <span style="background:#FEE2E2; color:#B91C1C; padding:2px 10px; border-radius:12px; font-size:12px; font-weight:700;">귀사 불합격 {cnt}건 ({shr}%)</span>
             </div>
-            <div style="font-size:13px; color:#334155; margin-bottom:4px;"><strong>▪ 주요 발생 원인:</strong> {g['cause']}</div>
-            <div style="font-size:13px; color:#065F46;"><strong>▪ 권장 공정 개선 대책:</strong> {g['action']}</div>
+            <div style="font-size:13px; color:#334155; margin-bottom:4px;"><strong>▪ 주요 발생 원인:</strong><br>{c_html}</div>
+            <div style="font-size:13px; color:#065F46;"><strong>▪ 권장 공정 개선 대책:</strong><br>{a_html}</div>
         </div>
         """
 
@@ -967,6 +991,8 @@ def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix
         share = row['점유율(%)']
         guide = get_improvement_guide(item_name)
         badge_color = color_map.get(item_name, '#3B82F6')
+        c_disp = guide["cause"].replace('\n', '<br>')
+        a_disp = guide["action"].replace('\n', '<br>')
 
         card_html = (
             f'<div style="background: #1F2937; border: 1px solid #374151; border-left: 6px solid {badge_color}; '
@@ -976,10 +1002,10 @@ def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix
             f'<span style="color: {badge_color}; margin-right: 6px;">{i+1}위.</span> {item_name}</div>'
             f'<div style="background: rgba(239, 68, 68, 0.15); color: #F87171; padding: 4px 12px; '
             f'border-radius: 20px; font-size: 13px; font-weight: 700;">불합격 {count}건 ({share}%)</div></div>'
-            f'<div style="font-size: 14px; color: #D1D5DB; margin-bottom: 6px; line-height: 1.5;">'
-            f'<strong style="color: #FBBF24;">▪ 주요 원인:</strong> {guide["cause"]}</div>'
+            f'<div style="font-size: 14px; color: #D1D5DB; margin-bottom: 8px; line-height: 1.55;">'
+            f'<strong style="color: #FBBF24;">▪ 주요 원인:</strong><br>{c_disp}</div>'
             f'<div style="font-size: 14px; color: #E5E7EB; line-height: 1.6;">'
-            f'<strong style="color: #34D399;">▪ 개선 대책:</strong> {guide["action"]}</div>'
+            f'<strong style="color: #34D399;">▪ 개선 대책:</strong><br>{a_disp}</div>'
             f'</div>'
         )
         st.markdown(card_html, unsafe_allow_html=True)
@@ -1091,54 +1117,101 @@ else:
         with t:
             st.info("👈 좌측 상단의 사이드바를 열어 다이소 품질 관리 엑셀 파일을 업로드해 주세요.")
 
-# TAB 7: 주요불합격 항목별 품질 개선 가이드 (마스터 시트)
+# TAB 7: 주요불합격 항목별 품질 개선 가이드 (최대 6줄 다중행 입력 & 4배 확장 행 높이)
 with tab7:
     st.markdown("### 🛠️ 주요불합격 항목별 품질 개선 가이드 (마스터 시트)")
     st.markdown("""
     <div style="background:#1E293B; border:1px solid #334155; border-left:5px solid #10B981; padding:12px 18px; border-radius:8px; margin-bottom:18px; font-size:14px; color:#E2E8F0;">
-        💡 아래 표의 셀을 더블클릭하여 <strong>[시험항목]</strong>, <strong>[주요 원인]</strong>, <strong>[개선 대책]</strong>을 엑셀처럼 직접 수정하거나 맨 아래 행(<code>+</code>)을 눌러 새 항목을 추가할 수 있습니다.<br>
-        수정 후 <strong>[✅ 시트 변경사항 적용하기]</strong> 버튼을 누르면 <strong>1~5번 대시보드 화면과 모든 다운로드 보고서(PPT, 1페이지 PDF, 업체별 리포트)에 즉시 반영</strong>됩니다.
+        💡 각 항목의 입력란이 <strong>약 6줄 분량·기존 대비 약 4배 세로 높이</strong>로 넓어졌습니다. <code>Enter</code>로 줄바꿈하며 내용을 길게 작성·수정할 수 있습니다.<br>
+        수정 후 <strong>[✅ 시트 변경사항 적용하기]</strong>를 누르면 <strong>1~5번 대시보드 및 모든 다운로드 보고서에 즉시 반영</strong>되며, <strong>[📊 표 전체 엑셀 다운로드 (.xlsx)]</strong>로 전체 내용을 내려받을 수 있습니다.
     </div>
     """, unsafe_allow_html=True)
 
-    edited_df = st.data_editor(
-        st.session_state["guide_sheet_df"],
-        num_rows="dynamic",
-        use_container_width=True,
-        height=720,
-        column_config={
-            "시험항목": st.column_config.TextColumn("시험항목명", width="small", required=True),
-            "주요 원인": st.column_config.TextColumn("주요 발생 원인", width="large"),
-            "개선 대책": st.column_config.TextColumn("현장 공정 개선 대책 (CAPA)", width="large")
-        },
-        key="guide_master_editor"
-    )
-
-    excel_buf = BytesIO()
-    with pd.ExcelWriter(excel_buf, engine="openpyxl") as writer:
-        edited_df.to_excel(writer, index=False, sheet_name="품질개선가이드")
-    excel_buf.seek(0)
-
-    btn_c1, btn_c2, btn_c3, _ = st.columns([1.2, 1.3, 1.2, 1.3])
-    with btn_c1:
-        if st.button("✅ 시트 변경사항 적용하기", type="primary", use_container_width=True):
-            st.session_state["guide_sheet_df"] = edited_df.dropna(subset=["시험항목"]).reset_index(drop=True)
-            st.success("변경된 품질 개선 가이드가 1~5번 대시보드 및 모든 다운로드 보고서에 즉시 반영되었습니다!")
-            st.rerun()
-    with btn_c2:
+    top_c1, top_c2, top_c3, top_c4 = st.columns([1.2, 1.3, 1.2, 1.3])
+    with top_c1:
+        apply_clicked = st.button("✅ 시트 변경사항 적용하기", type="primary", use_container_width=True, key="btn_apply_top")
+    with top_c2:
+        excel_buf = BytesIO()
+        with pd.ExcelWriter(excel_buf, engine="openpyxl") as writer:
+            st.session_state["guide_sheet_df"].to_excel(writer, index=False, sheet_name="품질개선가이드")
+        excel_buf.seek(0)
         st.download_button(
             label="📊 표 전체 엑셀 다운로드 (.xlsx)",
             data=excel_buf.getvalue(),
             file_name=f"FITI_품질개선가이드_전체_{datetime.now().strftime('%Y%m%d')}.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            use_container_width=True
+            use_container_width=True,
+            key="btn_xlsx_top"
         )
-    with btn_c3:
-        csv_guide = edited_df.to_csv(index=False).encode("utf-8-sig")
+    with top_c3:
+        if st.button("➕ 새 항목 행 추가", use_container_width=True, key="btn_add_row"):
+            st.session_state["guide_sheet_df"] = pd.concat(
+                [st.session_state["guide_sheet_df"], pd.DataFrame([{"시험항목": "", "주요 원인": "", "개선 대책": ""}])],
+                ignore_index=True
+            )
+            st.rerun()
+    with top_c4:
+        csv_guide = st.session_state["guide_sheet_df"].to_csv(index=False).encode("utf-8-sig")
         st.download_button(
             label="📥 CSV 백업 (.csv)",
             data=csv_guide,
             file_name=f"FITI_품질개선가이드_마스터시트_{datetime.now().strftime('%Y%m%d')}.csv",
             mime="text/csv",
-            use_container_width=True
+            use_container_width=True,
+            key="btn_csv_top"
         )
+
+    st.markdown("<br>", unsafe_allow_html=True)
+
+    updated_rows = []
+    df_curr = st.session_state["guide_sheet_df"].reset_index(drop=True)
+
+    for idx, row in df_curr.iterrows():
+        st.markdown(f'<div class="guide-row-card"><span class="guide-row-badge">항목 #{idx + 1}</span>', unsafe_allow_html=True)
+        col_item, col_cause, col_action, col_del = st.columns([1.0, 2.2, 2.8, 0.5])
+
+        with col_item:
+            val_item = st.text_area(
+                "시험항목명",
+                value=str(row.get("시험항목", "")),
+                height=155,
+                key=f"guide_item_{idx}"
+            )
+        with col_cause:
+            val_cause = st.text_area(
+                "주요 발생 원인 (최대 6줄 입력 가능)",
+                value=str(row.get("주요 원인", "")),
+                height=155,
+                key=f"guide_cause_{idx}"
+            )
+        with col_action:
+            val_action = st.text_area(
+                "현장 공정 개선 대책 (CAPA, 최대 6줄 입력 가능)",
+                value=str(row.get("개선 대책", "")),
+                height=155,
+                key=f"guide_action_{idx}"
+            )
+        with col_del:
+            st.markdown("<div style='height:45px;'></div>", unsafe_allow_html=True)
+            del_clicked = st.button("🗑️", help="이 행 삭제", key=f"guide_del_{idx}")
+
+        st.markdown('</div>', unsafe_allow_html=True)
+
+        if del_clicked:
+            remaining = df_curr.drop(index=idx).reset_index(drop=True)
+            st.session_state["guide_sheet_df"] = remaining
+            st.rerun()
+
+        updated_rows.append({
+            "시험항목": val_item,
+            "주요 원인": val_cause,
+            "개선 대책": val_action
+        })
+
+    if apply_clicked:
+        cleaned_df = pd.DataFrame(updated_rows)
+        cleaned_df["시험항목"] = cleaned_df["시험항목"].astype(str).str.strip()
+        cleaned_df = cleaned_df[cleaned_df["시험항목"] != ""].reset_index(drop=True)
+        st.session_state["guide_sheet_df"] = cleaned_df
+        st.success("변경된 품질 개선 가이드가 1~5번 대시보드 및 모든 다운로드 보고서에 즉시 반영되었습니다!")
+        st.rerun()
