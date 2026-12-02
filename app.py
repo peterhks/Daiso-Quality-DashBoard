@@ -1,7 +1,6 @@
 import streamlit as st
 import pandas as pd
 import plotly.express as px
-import textwrap
 from supabase import create_client, Client
 
 # 1. 페이지 기본 설정
@@ -19,7 +18,7 @@ def init_supabase():
         url = st.secrets["SUPABASE_URL"]
         key = st.secrets["SUPABASE_KEY"]
         return create_client(url, key)
-    except Exception as e:
+    except Exception:
         return None
 
 supabase = init_supabase()
@@ -101,58 +100,20 @@ def get_improvement_guide(item_name):
         "action": "① 불합격 로트(Lot) 즉시 격리 및 전수 선별 작업 실시 ② 원부자재 입고 단계 시험성적서(COA) 검증 강화 및 생산 공정 표준(SOP) 재정비"
     }
 
-# 3. 사이드바
-with st.sidebar:
-    st.title("⚙️ 데이터 업로드")
-    uploaded_file = st.file_uploader("검사 결과 엑셀 (.xlsx, .xls)", type=["xlsx", "xls"])
-    st.divider()
-    if supabase is None:
-        st.error("⚠️ Supabase 연결 실패")
-    else:
-        st.success("🟢 Supabase 연동 완료")
+# ==============================================================================
+# 공통 대시보드 렌더링 함수 (1~5번 모든 카테고리 탭에 동일한 구조로 적용)
+# ==============================================================================
+def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix, category_title):
+    total_rows = len(df_sub)
+    fail_count = len(df_fail_sub)
+    pass_count = total_rows - fail_count
+    fail_rate = (fail_count / total_rows * 100) if total_rows > 0 else 0
 
-# 4. 메인 타이틀
-st.title("📦 다이소 협력사 품질(QA) 통합 대시보드")
-st.markdown("<br>", unsafe_allow_html=True)
-
-if uploaded_file is not None:
-    try:
-        file_name = uploaded_file.name.lower()
-        engine = 'xlrd' if file_name.endswith('.xls') else 'openpyxl'
-        df = pd.read_excel(uploaded_file, engine=engine)
-        
-        total_rows = len(df)
-        
-        # 컬럼 자동 매칭
-        status_col = next((c for c in df.columns if any(k in str(c).lower() for k in ['판정', 'result', 'status', '합격'])), df.columns[0])
-        reason_col = next((c for c in df.columns if any(k in str(c).lower() for k in ['시험항목', '사유', '불합격', '항목', 'reason', 'fail'])), df.columns[1] if len(df.columns) > 1 else df.columns[0])
-        company_col = next((c for c in df.columns if any(k in str(c).lower() for k in ['업체', '신청인', '협력사', 'client', 'company'])), df.columns[2] if len(df.columns) > 2 else df.columns[0])
-
-        # 불합격 데이터 추출
-        fail_keywords = ['불합격', 'fail', '不合格', 'x', 'n', '부적합']
-        mask = df[status_col].astype(str).str.lower().apply(lambda x: any(kw in x for kw in fail_keywords))
-        df_fail = df[mask].copy()
-        
-        fail_count = len(df_fail)
-        pass_count = total_rows - fail_count
-        fail_rate = (fail_count / total_rows * 100) if total_rows > 0 else 0
-        
-        # 텍스트 자동 정제
-        df_fail[reason_col] = df_fail[reason_col].astype(str) \
-            .str.replace('일광견뢰도 : 제논아크법', '일광견뢰도', regex=False) \
-            .str.replace('폼알데하이드 함유량=본원', '폼알데하이드', regex=False) \
-            .str.replace('납(Pb) 함유량=본원', '납(Pb) 함유량', regex=False)
-        df_fail[company_col] = df_fail[company_col].astype(str).str.strip()
-
-        # 메인 분석 탭과 원본 데이터 탭
-        tab1, tab2 = st.tabs(["📊 1. 불합격 종합 분석 (항목 및 업체별)", "📋 2. 상세원본데이터"])
-        
-        with tab1:
-            # --- 상단 KPI 카드 ---
-            st.markdown(f"""
+    # --- 상단 KPI 카드 ---
+    st.markdown(f"""
 <div style="display: flex; gap: 20px; margin-bottom: 40px;">
     <div style="flex: 1; background: #1F2937; padding: 25px; border-radius: 12px; border: 1px solid #374151; border-left: 6px solid #3B82F6;">
-        <div style="color: #9CA3AF; font-size: 15px; font-weight: 700; margin-bottom: 8px;">총 검사 진행 건수</div>
+        <div style="color: #9CA3AF; font-size: 15px; font-weight: 700; margin-bottom: 8px;">[{category_title}] 총 검사 진행 건수</div>
         <div style="color: #F9FAFB; font-size: 32px; font-weight: 900;">{total_rows:,} <span style="font-size: 16px; font-weight: normal; color: #9CA3AF;">건</span></div>
     </div>
     <div style="flex: 1; background: #1F2937; padding: 25px; border-radius: 12px; border: 1px solid #374151; border-left: 6px solid #10B981;">
@@ -170,186 +131,193 @@ if uploaded_file is not None:
 </div>
 """, unsafe_allow_html=True)
 
-            if fail_count > 0:
-                fail_summary = df_fail[reason_col].value_counts().reset_index()
-                fail_summary.columns = ['불합격 항목', '발생 건수']
-                fail_summary['점유율(%)'] = (fail_summary['발생 건수'] / fail_count * 100).round(1)
+    if total_rows == 0:
+        st.info(f"'{category_title}' 카테고리에 해당하는 검사 데이터가 없습니다.")
+        return
 
-                # 5% 이하 '기타' 병합 및 정렬
-                cond_others = fail_summary['점유율(%)'] <= 5.0
-                if cond_others.any():
-                    others_count = fail_summary.loc[cond_others, '발생 건수'].sum()
-                    fail_summary_pie = fail_summary[~cond_others].copy()
-                    fail_summary_pie = fail_summary_pie.sort_values('발생 건수', ascending=False)
-                    others_df = pd.DataFrame([{'불합격 항목': '기타', '발생 건수': others_count, '점유율(%)': round((others_count/fail_count)*100, 1)}])
-                    fail_summary_pie = pd.concat([fail_summary_pie, others_df], ignore_index=True)
-                else:
-                    fail_summary_pie = fail_summary.sort_values('발생 건수', ascending=False)
+    if fail_count == 0:
+        st.success(f"🎉 '{category_title}' 카테고리에 해당하는 불합격 데이터가 존재하지 않습니다. (총 {total_rows:,}건 전량 합격)")
+        return
 
-                premium_colors = ['#3B82F6', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#EC4899', '#06B6D4', '#F97316', '#14B8A6', '#6366F1']
-                unique_items = fail_summary_pie['불합격 항목'].tolist()
-                color_map = {item: premium_colors[i % len(premium_colors)] for i, item in enumerate(unique_items) if item != '기타'}
-                color_map['기타'] = '#4B5563'
+    fail_summary = df_fail_sub[reason_col].value_counts().reset_index()
+    fail_summary.columns = ['불합격 항목', '발생 건수']
+    fail_summary['점유율(%)'] = (fail_summary['발생 건수'] / fail_count * 100).round(1)
 
-                # ==========================================
-                # 1-1. 불합격 항목별 점유율 (도너츠 차트)
-                # ==========================================
-                st.markdown("### 📊 불합격 항목별 점유율")
-                col_left1, _ = st.columns([2.2, 0.8])
-                
-                with col_left1:
-                    fig_pie = px.pie(
-                        fail_summary_pie, 
-                        names='불합격 항목', 
-                        values='발생 건수', 
-                        hole=0.5,
-                        color='불합격 항목',
-                        color_discrete_map=color_map
-                    )
-                    fig_pie.update_traces(
-                        textposition='inside', 
-                        textinfo='percent+label',
-                        textfont=dict(size=18, color='white', family="Arial Black"),
-                        marker=dict(line=dict(color='#0E1117', width=2)),
-                        sort=False 
-                    )
-                    fig_pie.update_layout(
-                        template='plotly_dark',
-                        paper_bgcolor='rgba(0,0,0,0)',
-                        plot_bgcolor='rgba(0,0,0,0)',
-                        title=None,
-                        legend=dict(
-                            orientation="v",       
-                            yanchor="middle", y=0.5, 
-                            xanchor="left", x=1.02,   
-                            font=dict(size=22, color="#F9FAFB"),
-                            itemsizing="constant",
-                            tracegroupgap=10
-                        ),
-                        margin=dict(t=20, b=20, l=0, r=200), 
-                        height=550
-                    )
-                    st.plotly_chart(fig_pie, use_container_width=True)
+    # 5% 이하 '기타' 병합 및 정렬
+    cond_others = fail_summary['점유율(%)'] <= 5.0
+    if cond_others.any():
+        others_count = fail_summary.loc[cond_others, '발생 건수'].sum()
+        fail_summary_pie = fail_summary[~cond_others].copy()
+        fail_summary_pie = fail_summary_pie.sort_values('발생 건수', ascending=False)
+        others_df = pd.DataFrame([{'불합격 항목': '기타', '발생 건수': others_count, '점유율(%)': round((others_count/fail_count)*100, 1)}])
+        fail_summary_pie = pd.concat([fail_summary_pie, others_df], ignore_index=True)
+    else:
+        fail_summary_pie = fail_summary.sort_values('발생 건수', ascending=False)
 
-                st.divider()
+    premium_colors = ['#3B82F6', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#EC4899', '#06B6D4', '#F97316', '#14B8A6', '#6366F1']
+    unique_items = fail_summary_pie['불합격 항목'].tolist()
+    color_map = {item: premium_colors[i % len(premium_colors)] for i, item in enumerate(unique_items) if item != '기타'}
+    color_map['기타'] = '#4B5563'
 
-                # ==========================================
-                # 1-2. 주요 불합격 빈도 순위 (1번 최다 ~ 10번 최소)
-                # ==========================================
-                st.markdown("### 📈 주요 불합격 빈도 순위 (1위 ~ 10위)")
-                
-                top10_reasons = fail_summary.head(10).sort_values('발생 건수', ascending=False).reset_index(drop=True)
-                top10_reasons['순위_항목'] = [f"{i+1}. {row['불합격 항목']}" for i, row in top10_reasons.iterrows()]
-                bar_color_map = {f"{i+1}. {row['불합격 항목']}": color_map.get(row['불합격 항목'], '#3B82F6') for i, row in top10_reasons.iterrows()}
-                
-                fig_bar = px.bar(
-                    top10_reasons, 
-                    x='발생 건수', 
-                    y='순위_항목', 
-                    orientation='h',
-                    text='발생 건수',
-                    color='순위_항목',
-                    color_discrete_map=bar_color_map
-                )
-                fig_bar.update_traces(
-                    textfont=dict(size=18, color="#F9FAFB", family="Arial Black"), 
-                    textposition="outside"
-                )
-                fig_bar.update_layout(
-                    template='plotly_dark',
-                    paper_bgcolor='rgba(0,0,0,0)',
-                    plot_bgcolor='rgba(0,0,0,0)',
-                    showlegend=False,
-                    xaxis_title="",
-                    yaxis_title="",
-                    yaxis=dict(
-                        categoryorder="array",
-                        categoryarray=top10_reasons['순위_항목'].tolist()[::-1],
-                        tickfont=dict(size=18, color="#F9FAFB")
-                    ),
-                    margin=dict(t=20, b=20, l=10, r=60),
-                    height=600
-                )
-                st.plotly_chart(fig_bar, use_container_width=True)
+    # ==========================================
+    # 1. 불합격 항목별 점유율 (도너츠 차트)
+    # ==========================================
+    st.markdown("### 📊 불합격 항목별 점유율")
+    col_left1, _ = st.columns([2.2, 0.8])
+    
+    with col_left1:
+        fig_pie = px.pie(
+            fail_summary_pie, 
+            names='불합격 항목', 
+            values='발생 건수', 
+            hole=0.5,
+            color='불합격 항목',
+            color_discrete_map=color_map
+        )
+        fig_pie.update_traces(
+            textposition='inside', 
+            textinfo='percent+label',
+            textfont=dict(size=18, color='white', family="Arial Black"),
+            marker=dict(line=dict(color='#0E1117', width=2)),
+            sort=False 
+        )
+        fig_pie.update_layout(
+            template='plotly_dark',
+            paper_bgcolor='rgba(0,0,0,0)',
+            plot_bgcolor='rgba(0,0,0,0)',
+            title=None,
+            legend=dict(
+                orientation="v",       
+                yanchor="middle", y=0.5, 
+                xanchor="left", x=1.02,   
+                font=dict(size=22, color="#F9FAFB"),
+                itemsizing="constant",
+                tracegroupgap=10
+            ),
+            margin=dict(t=20, b=20, l=0, r=200), 
+            height=550
+        )
+        st.plotly_chart(fig_pie, use_container_width=True, key=f"{key_prefix}_pie_reason")
 
-                st.divider()
+    st.divider()
 
-                # ==========================================
-                # 1-3. 신청업체별 불합격 발생 현황 (도넛 차트)
-                # ==========================================
-                st.markdown("### 🏢 신청업체별 불합격 발생 현황 (Top 6 및 기타)")
-                
-                company_fails = df_fail.groupby(company_col).size().reset_index(name='불합격 건수')
-                company_fails = company_fails.sort_values('불합격 건수', ascending=False).reset_index(drop=True)
-                
-                if len(company_fails) > 6:
-                    top6_comp = company_fails.iloc[:6].copy()
-                    others_comp_count = company_fails.iloc[6:]['불합격 건수'].sum()
-                    others_comp_df = pd.DataFrame([{company_col: '기타', '불합격 건수': others_comp_count}])
-                    comp_pie_df = pd.concat([top6_comp, others_comp_df], ignore_index=True)
-                else:
-                    comp_pie_df = company_fails.copy()
+    # ==========================================
+    # 2. 주요 불합격 빈도 순위 (1번 최다 ~ 10번 최소)
+    # ==========================================
+    st.markdown("### 📈 주요 불합격 빈도 순위 (1위 ~ 10위)")
+    
+    top10_reasons = fail_summary.head(10).sort_values('발생 건수', ascending=False).reset_index(drop=True)
+    top10_reasons['순위_항목'] = [f"{i+1}. {row['불합격 항목']}" for i, row in top10_reasons.iterrows()]
+    bar_color_map = {f"{i+1}. {row['불합격 항목']}": color_map.get(row['불합격 항목'], '#3B82F6') for i, row in top10_reasons.iterrows()}
+    
+    fig_bar = px.bar(
+        top10_reasons, 
+        x='발생 건수', 
+        y='순위_항목', 
+        orientation='h',
+        text='발생 건수',
+        color='순위_항목',
+        color_discrete_map=bar_color_map
+    )
+    fig_bar.update_traces(
+        textfont=dict(size=18, color="#F9FAFB", family="Arial Black"), 
+        textposition="outside"
+    )
+    fig_bar.update_layout(
+        template='plotly_dark',
+        paper_bgcolor='rgba(0,0,0,0)',
+        plot_bgcolor='rgba(0,0,0,0)',
+        showlegend=False,
+        xaxis_title="",
+        yaxis_title="",
+        yaxis=dict(
+            categoryorder="array",
+            categoryarray=top10_reasons['순위_항목'].tolist()[::-1],
+            tickfont=dict(size=18, color="#F9FAFB")
+        ),
+        margin=dict(t=20, b=20, l=10, r=60),
+        height=600
+    )
+    st.plotly_chart(fig_bar, use_container_width=True, key=f"{key_prefix}_bar_top10")
 
-                comp_pie_df['도넛_라벨'] = comp_pie_df[company_col].apply(lambda x: str(x).split()[0] if str(x).strip() else str(x))
+    st.divider()
 
-                comp_unique = comp_pie_df[company_col].tolist()
-                comp_color_map = {comp: premium_colors[i % len(premium_colors)] for i, comp in enumerate(comp_unique) if comp != '기타'}
-                comp_color_map['기타'] = '#4B5563'
-                
-                col_left2, _ = st.columns([2.5, 0.5])
-                
-                with col_left2:
-                    fig_comp_pie = px.pie(
-                        comp_pie_df,
-                        names=company_col,
-                        values='불합격 건수',
-                        hole=0.5,
-                        color=company_col,
-                        color_discrete_map=comp_color_map,
-                        custom_data=['도넛_라벨']
-                    )
-                    fig_comp_pie.update_traces(
-                        textposition='inside',
-                        texttemplate='%{customdata[0]}<br>%{percent}',
-                        textfont=dict(size=16, color='white', family="Arial Black"),
-                        marker=dict(line=dict(color='#0E1117', width=2)),
-                        sort=False
-                    )
-                    fig_comp_pie.update_layout(
-                        template='plotly_dark',
-                        paper_bgcolor='rgba(0,0,0,0)',
-                        plot_bgcolor='rgba(0,0,0,0)',
-                        title=None,
-                        legend=dict(
-                            orientation="v",
-                            yanchor="middle", y=0.5,
-                            xanchor="left", x=1.02,
-                            font=dict(size=20, color="#F9FAFB"),
-                            itemsizing="constant",
-                            tracegroupgap=12
-                        ),
-                        margin=dict(t=20, b=20, l=0, r=320),
-                        height=600
-                    )
-                    st.plotly_chart(fig_comp_pie, use_container_width=True)
+    # ==========================================
+    # 3. 신청업체별 불합격 발생 현황 (도넛 차트)
+    # ==========================================
+    st.markdown("### 🏢 신청업체별 불합격 발생 현황 (Top 6 및 기타)")
+    
+    company_fails = df_fail_sub.groupby(company_col).size().reset_index(name='불합격 건수')
+    company_fails = company_fails.sort_values('불합격 건수', ascending=False).reset_index(drop=True)
+    
+    if len(company_fails) > 6:
+        top6_comp = company_fails.iloc[:6].copy()
+        others_comp_count = company_fails.iloc[6:]['불합격 건수'].sum()
+        others_comp_df = pd.DataFrame([{company_col: '기타', '불합격 건수': others_comp_count}])
+        comp_pie_df = pd.concat([top6_comp, others_comp_df], ignore_index=True)
+    else:
+        comp_pie_df = company_fails.copy()
 
-                st.markdown("<br>", unsafe_allow_html=True)
-                
-                # ==========================================
-                # 1-4. 전체 신청업체 불합격 순위 및 사유별 상세 내역
-                # ==========================================
-                st.markdown("#### 📋 전체 신청업체 불합격 순위 및 사유별 상세 내역")
-                
-                cross_tab = pd.crosstab(df_fail[company_col], df_fail[reason_col])
-                cross_tab['총 불합격 건수'] = cross_tab.sum(axis=1)
-                cross_tab = cross_tab.sort_values(by='총 불합격 건수', ascending=False)
-                
-                cross_tab.insert(0, '순위', [f"{i+1}위" for i in range(len(cross_tab))])
-                cols = ['순위', '총 불합격 건수'] + [c for c in cross_tab.columns if c not in ['순위', '총 불합격 건수']]
-                cross_tab = cross_tab[cols]
-                cross_tab_display = cross_tab.reset_index().rename(columns={company_col: '신청업체명'})
-                
-                html_table = """
+    comp_pie_df['도넛_라벨'] = comp_pie_df[company_col].apply(lambda x: str(x).split()[0] if str(x).strip() else str(x))
+
+    comp_unique = comp_pie_df[company_col].tolist()
+    comp_color_map = {comp: premium_colors[i % len(premium_colors)] for i, comp in enumerate(comp_unique) if comp != '기타'}
+    comp_color_map['기타'] = '#4B5563'
+    
+    col_left2, _ = st.columns([2.5, 0.5])
+    
+    with col_left2:
+        fig_comp_pie = px.pie(
+            comp_pie_df,
+            names=company_col,
+            values='불합격 건수',
+            hole=0.5,
+            color=company_col,
+            color_discrete_map=comp_color_map,
+            custom_data=['도넛_라벨']
+        )
+        fig_comp_pie.update_traces(
+            textposition='inside',
+            texttemplate='%{customdata[0]}<br>%{percent}',
+            textfont=dict(size=16, color='white', family="Arial Black"),
+            marker=dict(line=dict(color='#0E1117', width=2)),
+            sort=False
+        )
+        fig_comp_pie.update_layout(
+            template='plotly_dark',
+            paper_bgcolor='rgba(0,0,0,0)',
+            plot_bgcolor='rgba(0,0,0,0)',
+            title=None,
+            legend=dict(
+                orientation="v",
+                yanchor="middle", y=0.5,
+                xanchor="left", x=1.02,
+                font=dict(size=20, color="#F9FAFB"),
+                itemsizing="constant",
+                tracegroupgap=12
+            ),
+            margin=dict(t=20, b=20, l=0, r=320),
+            height=600
+        )
+        st.plotly_chart(fig_comp_pie, use_container_width=True, key=f"{key_prefix}_pie_comp")
+
+    st.markdown("<br>", unsafe_allow_html=True)
+    
+    # ==========================================
+    # 4. 전체 신청업체 불합격 순위 및 사유별 상세 내역
+    # ==========================================
+    st.markdown("#### 📋 전체 신청업체 불합격 순위 및 사유별 상세 내역")
+    
+    cross_tab = pd.crosstab(df_fail_sub[company_col], df_fail_sub[reason_col])
+    cross_tab['총 불합격 건수'] = cross_tab.sum(axis=1)
+    cross_tab = cross_tab.sort_values(by='총 불합격 건수', ascending=False)
+    
+    cross_tab.insert(0, '순위', [f"{i+1}위" for i in range(len(cross_tab))])
+    cols = ['순위', '총 불합격 건수'] + [c for c in cross_tab.columns if c not in ['순위', '총 불합격 건수']]
+    cross_tab = cross_tab[cols]
+    cross_tab_display = cross_tab.reset_index().rename(columns={company_col: '신청업체명'})
+    
+    html_table = """
 <style>
     .qa-full-table {
         width: 100%;
@@ -404,75 +372,155 @@ if uploaded_file is not None:
         font-weight: 700;
     }
 </style>
-<div style="width: 100%;">
+<div style="width: 100%; overflow-x: auto;">
 <table class="qa-full-table">
 <thead><tr>
 """
-                for col in cross_tab_display.columns:
-                    wrapped_col = wrap_header_2lines(col)
-                    html_table += f"<th>{wrapped_col}</th>"
-                
-                html_table += "</tr></thead><tbody>"
-                
-                for _, row in cross_tab_display.iterrows():
-                    html_table += "<tr>"
-                    for col in cross_tab_display.columns:
-                        val = row[col]
-                        if col == '신청업체명':
-                            html_table += f"<td class='comp-col'>{val}</td>"
-                        elif col == '순위':
-                            html_table += f"<td class='rank-col'>{val}</td>"
-                        elif col == '총 불합격 건수':
-                            html_table += f"<td class='total-col'>{val}</td>"
-                        else:
-                            if val == 0:
-                                html_table += "<td class='zero-val'>0</td>"
-                            else:
-                                html_table += f"<td class='nonzero-val'>{val}</td>"
-                    html_table += "</tr>"
-                
-                html_table += "</tbody></table></div>"
-                st.markdown(html_table, unsafe_allow_html=True)
-
-                st.divider()
-
-                # ==========================================
-                # 1-5. 주요 불합격 빈도 순위(Top 10) 항목별 품질 개선 가이드 (들여쓰기 제거 버전)
-                # ==========================================
-                st.markdown("### 🛠️ 주요 불합격 항목별 품질 개선 가이드 (Top 10 기준)")
-                st.markdown("<p style='color: #9CA3AF; font-size: 14px; margin-bottom: 20px;'>상위 불합격 빈도 순위에 집계된 시험항목별 주요 발생 원인 및 생산·공정 개선 대책입니다.</p>", unsafe_allow_html=True)
-                
-                for i, row in top10_reasons.iterrows():
-                    item_name = row['불합격 항목']
-                    count = row['발생 건수']
-                    share = row['점유율(%)']
-                    guide = get_improvement_guide(item_name)
-                    badge_color = color_map.get(item_name, '#3B82F6')
-                    
-                    # 공백(들여쓰기) 없이 왼쪽 끝에 붙여 작성하여 마크다운 코드블록 오인 방지
-                    card_html = (
-                        f'<div style="background: #1F2937; border: 1px solid #374151; border-left: 6px solid {badge_color}; '
-                        f'border-radius: 10px; padding: 18px 22px; margin-bottom: 14px;">'
-                        f'<div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">'
-                        f'<div style="font-size: 18px; font-weight: 800; color: #F9FAFB;">'
-                        f'<span style="color: {badge_color}; margin-right: 6px;">{i+1}위.</span> {item_name}</div>'
-                        f'<div style="background: rgba(239, 68, 68, 0.15); color: #F87171; padding: 4px 12px; '
-                        f'border-radius: 20px; font-size: 13px; font-weight: 700;">불합격 {count}건 ({share}%)</div></div>'
-                        f'<div style="font-size: 14px; color: #D1D5DB; margin-bottom: 6px; line-height: 1.5;">'
-                        f'<strong style="color: #FBBF24;">▪ 주요 원인:</strong> {guide["cause"]}</div>'
-                        f'<div style="font-size: 14px; color: #E5E7EB; line-height: 1.6;">'
-                        f'<strong style="color: #34D399;">▪ 개선 대책:</strong> {guide["action"]}</div>'
-                        f'</div>'
-                    )
-                    st.markdown(card_html, unsafe_allow_html=True)
-
+    for col in cross_tab_display.columns:
+        wrapped_col = wrap_header_2lines(col)
+        html_table += f"<th>{wrapped_col}</th>"
+    
+    html_table += "</tr></thead><tbody>"
+    
+    for _, row in cross_tab_display.iterrows():
+        html_table += "<tr>"
+        for col in cross_tab_display.columns:
+            val = row[col]
+            if col == '신청업체명':
+                html_table += f"<td class='comp-col'>{val}</td>"
+            elif col == '순위':
+                html_table += f"<td class='rank-col'>{val}</td>"
+            elif col == '총 불합격 건수':
+                html_table += f"<td class='total-col'>{val}</td>"
             else:
-                st.success("불합격 데이터가 존재하지 않습니다.")
+                if val == 0:
+                    html_table += "<td class='zero-val'>0</td>"
+                else:
+                    html_table += f"<td class='nonzero-val'>{val}</td>"
+        html_table += "</tr>"
+    
+    html_table += "</tbody></table></div>"
+    st.markdown(html_table, unsafe_allow_html=True)
 
-        # ==========================================
-        # TAB 2: 상세원본데이터
-        # ==========================================
+    st.divider()
+
+    # ==========================================
+    # 5. 주요 불합격 빈도 순위(Top 10) 항목별 품질 개선 가이드
+    # ==========================================
+    st.markdown("### 🛠️ 주요 불합격 항목별 품질 개선 가이드 (Top 10 기준)")
+    st.markdown("<p style='color: #9CA3AF; font-size: 14px; margin-bottom: 20px;'>상위 불합격 빈도 순위에 집계된 시험항목별 주요 발생 원인 및 생산·공정 개선 대책입니다.</p>", unsafe_allow_html=True)
+    
+    for i, row in top10_reasons.iterrows():
+        item_name = row['불합격 항목']
+        count = row['발생 건수']
+        share = row['점유율(%)']
+        guide = get_improvement_guide(item_name)
+        badge_color = color_map.get(item_name, '#3B82F6')
+        
+        card_html = (
+            f'<div style="background: #1F2937; border: 1px solid #374151; border-left: 6px solid {badge_color}; '
+            f'border-radius: 10px; padding: 18px 22px; margin-bottom: 14px;">'
+            f'<div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">'
+            f'<div style="font-size: 18px; font-weight: 800; color: #F9FAFB;">'
+            f'<span style="color: {badge_color}; margin-right: 6px;">{i+1}위.</span> {item_name}</div>'
+            f'<div style="background: rgba(239, 68, 68, 0.15); color: #F87171; padding: 4px 12px; '
+            f'border-radius: 20px; font-size: 13px; font-weight: 700;">불합격 {count}건 ({share}%)</div></div>'
+            f'<div style="font-size: 14px; color: #D1D5DB; margin-bottom: 6px; line-height: 1.5;">'
+            f'<strong style="color: #FBBF24;">▪ 주요 원인:</strong> {guide["cause"]}</div>'
+            f'<div style="font-size: 14px; color: #E5E7EB; line-height: 1.6;">'
+            f'<strong style="color: #34D399;">▪ 개선 대책:</strong> {guide["action"]}</div>'
+            f'</div>'
+        )
+        st.markdown(card_html, unsafe_allow_html=True)
+
+# 3. 사이드바
+with st.sidebar:
+    st.title("⚙️ 데이터 업로드")
+    uploaded_file = st.file_uploader("검사 결과 엑셀 (.xlsx, .xls)", type=["xlsx", "xls"])
+    st.divider()
+    if supabase is None:
+        st.error("⚠️ Supabase 연결 실패")
+    else:
+        st.success("🟢 Supabase 연동 완료")
+
+# 4. 메인 타이틀
+st.title("📦 다이소 협력사 품질(QA) 통합 대시보드")
+st.markdown("<br>", unsafe_allow_html=True)
+
+if uploaded_file is not None:
+    try:
+        file_name = uploaded_file.name.lower()
+        engine = 'xlrd' if file_name.endswith('.xls') else 'openpyxl'
+        df = pd.read_excel(uploaded_file, engine=engine)
+        
+        # 컬럼 자동 매칭 ('기타' 컬럼 최우선 인식)
+        status_col = next((c for c in df.columns if any(k in str(c).lower() for k in ['판정', 'result', 'status', '합격'])), df.columns[0])
+        reason_col = next((c for c in df.columns if any(k in str(c).lower() for k in ['시험항목', '사유', '불합격', '항목', 'reason', 'fail'])), df.columns[1] if len(df.columns) > 1 else df.columns[0])
+        company_col = next((c for c in df.columns if any(k in str(c).lower() for k in ['신청업체', '업체', '신청인', '협력사', 'client', 'company'])), df.columns[2] if len(df.columns) > 2 else df.columns[0])
+        branch_col = next((c for c in df.columns if any(k in str(c).lower() for k in ['기타', '지사', '지역', '구분', '사무소', 'branch', 'region'])), None)
+
+        # 전체 데이터 텍스트 정제
+        df_clean = df.copy()
+        df_clean[reason_col] = (
+            df_clean[reason_col].astype(str)
+            .str.replace('일광견뢰도 : 제논아크법', '일광견뢰도', regex=False)
+            .str.replace('폼알데하이드 함유량=본원', '폼알데하이드', regex=False)
+            .str.replace('납(Pb) 함유량=본원', '납(Pb) 함유량', regex=False)
+        )
+        df_clean[company_col] = df_clean[company_col].astype(str).str.strip()
+
+        # L열('기타') 기준으로 지사 구분 (없을 경우 신청업체명 보조 탐색)
+        if branch_col:
+            branch_series = df_clean[branch_col].fillna('').astype(str).str.strip()
+        else:
+            branch_series = df_clean[company_col]
+
+        # 5개 카테고리 마스크 (상해 / 이우 / 심천 / 나머지 협력사)
+        mask_shanghai = branch_series.str.contains('상해|상하이|shanghai', case=False, na=False)
+        mask_yiwu = branch_series.str.contains('이우|yiwu', case=False, na=False)
+        mask_shenzhen = branch_series.str.contains('심천|선전|shenzhen', case=False, na=False)
+        mask_partners = ~(mask_shanghai | mask_yiwu | mask_shenzhen)
+
+        df_total = df_clean
+        df_shanghai = df_clean[mask_shanghai]
+        df_yiwu = df_clean[mask_yiwu]
+        df_shenzhen = df_clean[mask_shenzhen]
+        df_partners = df_clean[mask_partners]
+
+        # 불합격 데이터 추출 헬퍼 함수
+        fail_keywords = ['불합격', 'fail', '不合格', 'x', 'n', '부적합']
+        def get_fail_df(target_df):
+            if target_df.empty:
+                return target_df
+            m = target_df[status_col].astype(str).str.lower().apply(lambda x: any(kw in x for kw in fail_keywords))
+            return target_df[m].copy()
+
+        # 요청하신 6개 카테고리 탭 구성
+        tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
+            "📊 1. 다이소 TOTAL 분석 차트",
+            "🏢 2. 다이소(상해) 분석 차트",
+            "🏢 3. 다이소(이우) 분석 차트",
+            "🏢 4. 다이소(심천) 분석 차트",
+            "🤝 5. 다이소 협력사 분석 차트",
+            "📋 6. 상세원본데이터"
+        ])
+        
+        with tab1:
+            render_qa_dashboard(df_total, get_fail_df(df_total), reason_col, company_col, "tab_total", "다이소 TOTAL")
+
         with tab2:
+            render_qa_dashboard(df_shanghai, get_fail_df(df_shanghai), reason_col, company_col, "tab_shanghai", "다이소(상해)")
+
+        with tab3:
+            render_qa_dashboard(df_yiwu, get_fail_df(df_yiwu), reason_col, company_col, "tab_yiwu", "다이소(이우)")
+
+        with tab4:
+            render_qa_dashboard(df_shenzhen, get_fail_df(df_shenzhen), reason_col, company_col, "tab_shenzhen", "다이소(심천)")
+
+        with tab5:
+            render_qa_dashboard(df_partners, get_fail_df(df_partners), reason_col, company_col, "tab_partners", "다이소 협력사")
+
+        with tab6:
             st.markdown("#### 📂 엑셀 원본 전체 데이터")
             st.dataframe(df, use_container_width=True, height=700)
 
