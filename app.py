@@ -20,7 +20,25 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
-# Matplotlib 한글 폰트 강제 로드 (Linux Streamlit Cloud / Windows / Mac 완벽 대응)
+# 7번 탭 표 격자 간격 및 가독성 스타일
+st.markdown("""
+<style>
+    [data-testid="stDataEditor"] [role="gridcell"] {
+        min-height: 54px !important;
+        padding-top: 10px !important;
+        padding-bottom: 10px !important;
+        line-height: 1.5 !important;
+        font-size: 13.5px !important;
+    }
+    [data-testid="stDataEditor"] [role="columnheader"] {
+        min-height: 44px !important;
+        font-size: 13.5px !important;
+        font-weight: 700 !important;
+    }
+</style>
+""", unsafe_allow_html=True)
+
+# Matplotlib 한글 폰트 강제 로드 (Linux Streamlit Cloud / Windows / Mac 대응)
 def setup_korean_font():
     linux_fonts = [
         "/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
@@ -36,8 +54,7 @@ def setup_korean_font():
             plt.rcParams['font.family'] = font_prop.get_name()
             plt.rcParams['axes.unicode_minus'] = False
             return font_prop
-    
-    # 시스템 폰트 검색 보조
+
     for f in fm.fontManager.ttflist:
         if any(k in f.name for k in ['Nanum', 'Malgun', 'AppleGothic', 'Noto Sans CJK']):
             plt.rcParams['font.family'] = f.name
@@ -155,18 +172,17 @@ def wrap_header_2lines(text):
     return t
 
 # ==============================================================================
-# 고해상도 한글 차트 PNG 이미지 생성 헬퍼 (폰트 객체 직접 바인딩)
+# 고해상도 한글 차트 PNG 이미지 생성 헬퍼
 # ==============================================================================
 def create_chart_images(fail_summary_pie, top10_reasons, comp_pie_df, company_col):
     setup_korean_font()
     palette = ['#2563EB', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#EC4899', '#06B6D4', '#F97316', '#14B8A6', '#6366F1']
 
-    # 1) 불합격 항목 점유율 도넛 차트
     fig1, ax1 = plt.subplots(figsize=(6.0, 4.2), dpi=200)
     labels1 = fail_summary_pie['불합격 항목'].tolist()
     sizes1 = fail_summary_pie['발생 건수'].tolist()
     colors1 = [palette[i % len(palette)] if lbl != '기타' else '#64748B' for i, lbl in enumerate(labels1)]
-    
+
     wedges, _, autotexts = ax1.pie(
         sizes1, labels=None, autopct='%1.1f%%', startangle=90, counterclock=False,
         colors=colors1, pctdistance=0.76,
@@ -186,7 +202,6 @@ def create_chart_images(fail_summary_pie, top10_reasons, comp_pie_df, company_co
     plt.close(fig1)
     buf1.seek(0)
 
-    # 2) Top 10 불합격 빈도 가로 막대 차트
     fig2, ax2 = plt.subplots(figsize=(6.3, 4.2), dpi=200)
     df_b = top10_reasons.iloc[::-1].reset_index(drop=True)
     y_labels = [f"{len(df_b)-i}. {r['불합격 항목']}" for i, r in df_b.iterrows()]
@@ -211,12 +226,11 @@ def create_chart_images(fail_summary_pie, top10_reasons, comp_pie_df, company_co
     plt.close(fig2)
     buf2.seek(0)
 
-    # 3) 신청업체별 불합격 현황 차트
     fig3, ax3 = plt.subplots(figsize=(6.0, 4.2), dpi=200)
     labels3 = comp_pie_df[company_col].tolist()
     sizes3 = comp_pie_df['불합격 건수'].tolist()
     colors3 = [palette[i % len(palette)] if lbl != '기타' else '#64748B' for i, lbl in enumerate(labels3)]
-    
+
     wedges3, _, autotexts3 = ax3.pie(
         sizes3, labels=None, autopct='%1.1f%%', startangle=90, counterclock=False,
         colors=colors3, pctdistance=0.76,
@@ -240,7 +254,7 @@ def create_chart_images(fail_summary_pie, top10_reasons, comp_pie_df, company_co
     return buf1, buf2, buf3
 
 # ==============================================================================
-# 보고서 1) 트렌디한 4슬라이드 슬림 컨설팅 PPT 생성 (.pptx)
+# 보고서 1) 4슬라이드 슬림 컨설팅 PPT 생성 (.pptx)
 # ==============================================================================
 def build_visual_pptx(category_title, total_rows, pass_count, fail_count, fail_rate, fail_summary_pie, top10_reasons, company_fails, comp_pie_df, company_col):
     prs = Presentation()
@@ -263,7 +277,6 @@ def build_visual_pptx(category_title, total_rows, pass_count, fail_count, fail_r
     img_pie, img_bar, img_comp = create_chart_images(fail_summary_pie, top10_reasons, comp_pie_df, company_col)
 
     def add_modern_header(slide, step_tag, title_text):
-        # 상단 얇은 포인트 바
         top_line = slide.shapes.add_shape(1, Inches(0), Inches(0), Inches(13.333), Inches(0.08))
         top_line.fill.solid()
         top_line.fill.fore_color.rgb = ACCENT_BLUE
@@ -291,7 +304,6 @@ def build_visual_pptx(category_title, total_rows, pass_count, fail_count, fail_r
         p_r.font.size = Pt(10)
         p_r.font.color.rgb = TEXT_MUTED
 
-    # [슬라이드 1] 표지 & Executive KPI 요약 (1장 통합)
     s1 = prs.slides.add_slide(blank_layout)
     hero = s1.shapes.add_shape(1, Inches(0), Inches(0), Inches(13.333), Inches(3.25))
     hero.fill.solid()
@@ -352,7 +364,6 @@ def build_visual_pptx(category_title, total_rows, pass_count, fail_count, fail_r
         p_k2.font.color.rgb = col
         p_k2.space_before = Pt(10)
 
-    # 하단 Executive Summary 인사이트 박스
     top1_nm = top10_reasons.iloc[0]['불합격 항목']
     top1_cnt = int(top10_reasons.iloc[0]['발생 건수'])
     top1_shr = top10_reasons.iloc[0]['점유율(%)']
@@ -378,7 +389,6 @@ def build_visual_pptx(category_title, total_rows, pass_count, fail_count, fail_r
     sp2.font.color.rgb = SLATE_DARK
     sp2.space_before = Pt(4)
 
-    # [슬라이드 2] 불합격 항목 집중도 분석 (도넛 + Top 10 막대)
     s2 = prs.slides.add_slide(blank_layout)
     add_modern_header(s2, "01 | DEFECT ITEM ANALYSIS", f"[{category_title}] 불합격 항목 점유율 및 상위 빈도 순위")
 
@@ -394,7 +404,6 @@ def build_visual_pptx(category_title, total_rows, pass_count, fail_count, fail_r
     b2.line.color.rgb = BORDER
     s2.shapes.add_picture(img_bar, Inches(6.9), Inches(1.75), width=Inches(5.68))
 
-    # [슬라이드 3] 신청업체별 리스크 현황 (도넛 차트 + 상위 8개사 요약표)
     s3 = prs.slides.add_slide(blank_layout)
     add_modern_header(s3, "02 | VENDOR RISK ANALYSIS", f"[{category_title}] 신청업체별 불합격 발생 현황")
 
@@ -435,7 +444,6 @@ def build_visual_pptx(category_title, total_rows, pass_count, fail_count, fail_r
             p.font.color.rgb = RED if ci == 2 else SLATE_DARK
             p.alignment = PP_ALIGN.LEFT if ci == 1 else PP_ALIGN.CENTER
 
-    # [슬라이드 4] 핵심 시정조치(CAPA) 가이드 2x2 그리드 (4페이지로 깔끔하게 마무리)
     s4 = prs.slides.add_slide(blank_layout)
     add_modern_header(s4, "03 | CORRECTIVE ACTION PLAN (CAPA)", f"[{category_title}] 핵심 불합격 항목별 공정 개선 솔루션 (Top 4)")
 
@@ -490,7 +498,7 @@ def build_visual_pptx(category_title, total_rows, pass_count, fail_count, fail_r
     return buf.getvalue()
 
 # ==============================================================================
-# 보고서 2) 1페이지 요약 인포그래픽 PDF/인쇄 리포트 (인쇄 시 안내 바 완전 숨김 처리)
+# 보고서 2) 1페이지 요약 인포그래픽 PDF/인쇄 리포트
 # ==============================================================================
 def build_onepage_infographic_html(category_title, total_rows, pass_count, fail_count, fail_rate, top10_reasons, company_fails, company_col):
     today_str = datetime.now().strftime("%Y.%m.%d")
@@ -609,7 +617,7 @@ def build_onepage_infographic_html(category_title, total_rows, pass_count, fail_
     return html.encode("utf-8")
 
 # ==============================================================================
-# 보고서 3) 업체별 개별 맞춤형 품질 분석 리포트 (인쇄 시 안내 바 완전 숨김 처리)
+# 보고서 3) 업체별 개별 맞춤형 품질 분석 리포트
 # ==============================================================================
 def build_vendor_custom_report(category_title, vendor_name, df_vendor_all, df_vendor_fail, reason_col):
     today_str = datetime.now().strftime("%Y년 %m월 %d일")
@@ -745,7 +753,6 @@ def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix
         else:
             comp_pie_df = company_fails.copy()
 
-        # 전문가용 3종 보고서 원클릭 생성 및 다운로드 패널
         today_file = datetime.now().strftime("%Y%m%d")
         pptx_bytes = build_visual_pptx(
             category_title, total_rows, pass_count, fail_count, fail_rate,
@@ -808,7 +815,6 @@ def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix
                 )
         st.markdown("<div style='margin-bottom:20px;'></div>", unsafe_allow_html=True)
 
-    # --- 상단 KPI 카드 ---
     st.markdown(f"""
 <div style="display: flex; gap: 20px; margin-bottom: 40px;">
     <div style="flex: 1; background: #1F2937; padding: 25px; border-radius: 12px; border: 1px solid #374151; border-left: 6px solid #3B82F6;">
@@ -839,7 +845,6 @@ def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix
     color_map = {item: premium_colors[i % len(premium_colors)] for i, item in enumerate(unique_items) if item != '기타'}
     color_map['기타'] = '#4B5563'
 
-    # 1. 불합격 항목별 점유율 (도너츠 차트)
     st.markdown("### 📊 불합격 항목별 점유율")
     col_left1, _ = st.columns([2.2, 0.8])
     with col_left1:
@@ -861,12 +866,11 @@ def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix
 
     st.divider()
 
-    # 2. 주요 불합격 빈도 순위 (1위 ~ 10위)
     st.markdown("### 📈 주요 불합격 빈도 순위 (1위 ~ 10위)")
     top10_reasons_chart = top10_reasons.copy()
     top10_reasons_chart['순위_항목'] = [f"{i+1}. {row['불합격 항목']}" for i, row in top10_reasons_chart.iterrows()]
     bar_color_map = {f"{i+1}. {row['불합격 항목']}": color_map.get(row['불합격 항목'], '#3B82F6') for i, row in top10_reasons_chart.iterrows()}
-    
+
     fig_bar = px.bar(
         top10_reasons_chart, x='발생 건수', y='순위_항목', orientation='h',
         text='발생 건수', color='순위_항목', color_discrete_map=bar_color_map
@@ -882,13 +886,12 @@ def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix
 
     st.divider()
 
-    # 3. 신청업체별 불합격 발생 현황 (도넛 차트)
     st.markdown("### 🏢 신청업체별 불합격 발생 현황 (Top 6 및 기타)")
     comp_pie_df['도넛_라벨'] = comp_pie_df[company_col].apply(lambda x: str(x).split()[0] if str(x).strip() else str(x))
     comp_unique = comp_pie_df[company_col].tolist()
     comp_color_map = {comp: premium_colors[i % len(premium_colors)] for i, comp in enumerate(comp_unique) if comp != '기타'}
     comp_color_map['기타'] = '#4B5563'
-    
+
     col_left2, _ = st.columns([2.5, 0.5])
     with col_left2:
         fig_comp_pie = px.pie(
@@ -908,8 +911,7 @@ def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix
         st.plotly_chart(fig_comp_pie, use_container_width=True, key=f"{key_prefix}_pie_comp")
 
     st.markdown("<br>", unsafe_allow_html=True)
-    
-    # 4. 전체 신청업체 불합격 순위 및 사유별 상세 내역
+
     st.markdown("#### 📋 전체 신청업체 불합격 순위 및 사유별 상세 내역")
     cross_tab = pd.crosstab(df_fail_sub[company_col], df_fail_sub[reason_col])
     cross_tab['총 불합격 건수'] = cross_tab.sum(axis=1)
@@ -918,7 +920,7 @@ def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix
     cols = ['순위', '총 불합격 건수'] + [c for c in cross_tab.columns if c not in ['순위', '총 불합격 건수']]
     cross_tab = cross_tab[cols]
     cross_tab_display = cross_tab.reset_index().rename(columns={company_col: '신청업체명'})
-    
+
     html_table = """
 <style>
     .qa-full-table { width: 100%; border-collapse: collapse; background-color: #111827; color: #F9FAFB; font-size: 13px; border: 1px solid #374151; table-layout: auto; }
@@ -937,7 +939,7 @@ def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix
     for col in cross_tab_display.columns:
         html_table += f"<th>{wrap_header_2lines(col)}</th>"
     html_table += "</tr></thead><tbody>"
-    
+
     for _, row in cross_tab_display.iterrows():
         html_table += "<tr>"
         for col in cross_tab_display.columns:
@@ -956,17 +958,16 @@ def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix
 
     st.divider()
 
-    # 5. 주요 불합격 빈도 순위(Top 10) 항목별 품질 개선 가이드 (7번 탭 시트 연동)
     st.markdown("### 🛠️ 주요 불합격 항목별 품질 개선 가이드 (Top 10 기준)")
     st.markdown("<p style='color: #9CA3AF; font-size: 14px; margin-bottom: 20px;'>7번 탭 [주요불합격 항목별 품질 개선 가이드] 시트에 등록된 내용이 실시간으로 연동되어 표시됩니다.</p>", unsafe_allow_html=True)
-    
+
     for i, row in top10_reasons.iterrows():
         item_name = row['불합격 항목']
         count = row['발생 건수']
         share = row['점유율(%)']
         guide = get_improvement_guide(item_name)
         badge_color = color_map.get(item_name, '#3B82F6')
-        
+
         card_html = (
             f'<div style="background: #1F2937; border: 1px solid #374151; border-left: 6px solid {badge_color}; '
             f'border-radius: 10px; padding: 18px 22px; margin-bottom: 14px;">'
@@ -1012,7 +1013,7 @@ if uploaded_file is not None:
         file_name = uploaded_file.name.lower()
         engine = 'xlrd' if file_name.endswith('.xls') else 'openpyxl'
         df = pd.read_excel(uploaded_file, engine=engine)
-        
+
         status_col = next((c for c in df.columns if any(k in str(c).lower() for k in ['판정', 'result', 'status', '합격'])), df.columns[0])
         reason_col = next((c for c in df.columns if any(k in str(c).lower() for k in ['시험항목', '사유', '불합격', '항목', 'reason', 'fail'])), df.columns[1] if len(df.columns) > 1 else df.columns[0])
         company_col = next((c for c in df.columns if any(k in str(c).lower() for k in ['신청업체', '업체', '신청인', '협력사', 'client', 'company'])), df.columns[2] if len(df.columns) > 2 else df.columns[0])
@@ -1104,25 +1105,38 @@ with tab7:
         st.session_state["guide_sheet_df"],
         num_rows="dynamic",
         use_container_width=True,
-        height=600,
+        height=720,
         column_config={
-            "시험항목": st.column_config.TextColumn("시험항목명", width="medium", required=True),
+            "시험항목": st.column_config.TextColumn("시험항목명", width="small", required=True),
             "주요 원인": st.column_config.TextColumn("주요 발생 원인", width="large"),
             "개선 대책": st.column_config.TextColumn("현장 공정 개선 대책 (CAPA)", width="large")
         },
         key="guide_master_editor"
     )
 
-    btn_c1, btn_c2, _ = st.columns([1.2, 1.2, 2.6])
+    excel_buf = BytesIO()
+    with pd.ExcelWriter(excel_buf, engine="openpyxl") as writer:
+        edited_df.to_excel(writer, index=False, sheet_name="품질개선가이드")
+    excel_buf.seek(0)
+
+    btn_c1, btn_c2, btn_c3, _ = st.columns([1.2, 1.3, 1.2, 1.3])
     with btn_c1:
         if st.button("✅ 시트 변경사항 적용하기", type="primary", use_container_width=True):
             st.session_state["guide_sheet_df"] = edited_df.dropna(subset=["시험항목"]).reset_index(drop=True)
             st.success("변경된 품질 개선 가이드가 1~5번 대시보드 및 모든 다운로드 보고서에 즉시 반영되었습니다!")
             st.rerun()
     with btn_c2:
-        csv_guide = st.session_state["guide_sheet_df"].to_csv(index=False).encode("utf-8-sig")
         st.download_button(
-            label="📥 개선 가이드 시트 백업 (.csv)",
+            label="📊 표 전체 엑셀 다운로드 (.xlsx)",
+            data=excel_buf.getvalue(),
+            file_name=f"FITI_품질개선가이드_전체_{datetime.now().strftime('%Y%m%d')}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            use_container_width=True
+        )
+    with btn_c3:
+        csv_guide = edited_df.to_csv(index=False).encode("utf-8-sig")
+        st.download_button(
+            label="📥 CSV 백업 (.csv)",
             data=csv_guide,
             file_name=f"FITI_품질개선가이드_마스터시트_{datetime.now().strftime('%Y%m%d')}.csv",
             mime="text/csv",
