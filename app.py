@@ -1,4 +1,6 @@
 import os
+import html
+import hashlib
 import streamlit as st
 import pandas as pd
 import plotly.express as px
@@ -40,7 +42,6 @@ st.markdown("""
         border-radius: 999px;
         margin-bottom: 10px;
     }
-    /* 텍스트 영역을 약 6줄 높이(~155px) 및 기존 행 대비 약 4배 세로 공간으로 확장 */
     div[data-testid="stTextArea"] textarea {
         min-height: 155px !important;
         line-height: 1.55 !important;
@@ -58,7 +59,8 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# Matplotlib 한글 폰트 강제 로드 (Linux Streamlit Cloud / Windows / Mac 대응)
+# Matplotlib 한글 폰트 강제 로드
+@st.cache_resource
 def setup_korean_font():
     linux_fonts = [
         "/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
@@ -96,7 +98,13 @@ def init_supabase():
 
 supabase = init_supabase()
 
-# 기본 품질 개선 가이드 마스터 데이터 (7번 탭 시트 초기값)
+# 대용량 엑셀 캐싱 로더
+@st.cache_data(show_spinner="엑셀 데이터를 불러오는 중입니다...")
+def load_excel_cached(file_bytes, file_name):
+    engine = 'xlrd' if file_name.lower().endswith('.xls') else 'openpyxl'
+    return pd.read_excel(BytesIO(file_bytes), engine=engine)
+
+# 기본 품질 개선 가이드 마스터 데이터
 DEFAULT_GUIDES_LIST = [
     {
         "시험항목": "땀견뢰도",
@@ -163,14 +171,13 @@ DEFAULT_GUIDES_LIST = [
 if "guide_sheet_df" not in st.session_state:
     st.session_state["guide_sheet_df"] = pd.DataFrame(DEFAULT_GUIDES_LIST)
 
-def get_improvement_guide(item_name):
-    df_g = st.session_state.get("guide_sheet_df", pd.DataFrame(DEFAULT_GUIDES_LIST))
+def get_guide_lookup(guide_records, item_name):
     target = str(item_name).strip()
-    for _, row in df_g.iterrows():
+    for row in guide_records:
         key = str(row.get("시험항목", "")).strip()
         if key and key == target:
             return {"cause": str(row.get("주요 원인", "")).strip(), "action": str(row.get("개선 대책", "")).strip()}
-    for _, row in df_g.iterrows():
+    for row in guide_records:
         key = str(row.get("시험항목", "")).strip()
         if key and (key in target or target in key):
             return {"cause": str(row.get("주요 원인", "")).strip(), "action": str(row.get("개선 대책", "")).strip()}
@@ -179,26 +186,40 @@ def get_improvement_guide(item_name):
         "action": "① 불합격 로트(Lot) 즉시 격리 및 전수 선별 작업 실시\n② 원부자재 입고 단계 시험성적서(COA) 검증 강화 및 생산 공정 표준(SOP) 재정비"
     }
 
+def esc(val):
+    return html.escape(str(val))
+
 def wrap_header_2lines(text):
     t = str(text).strip()
     if t in ['신청업체명', '순위', '총 불합격 건수']:
-        return '총 불합격<br>건수' if t == '총 불합격 건수' else t
+        return '총 불합격<br>건수' if t == '총 불합격 건수' else esc(t)
     if ' ' in t:
         parts = t.split(' ', 1)
-        return f"{parts[0]}<br>{parts[1]}"
+        return f"{esc(parts[0])}<br>{esc(parts[1])}"
     if len(t) >= 5:
         mid = (len(t) + 1) // 2
-        return f"{t[:mid]}<br>{t[mid:]}"
-    return t
+        return f"{esc(t[:mid])}<br>{esc(t[mid:])}"
+    return esc(t)
+
+# 안전한 불합격 판정 함수 ('x', 'n' 오탐지 방지)
+def is_fail_status(val):
+    s = str(val).strip().lower()
+    if not s or s == 'nan':
+        return False
+    # 정확히 일치할 때만 불합격으로 간주하는 단일 문자
+    if s in ['x', 'n', 'f']:
+        return True
+    # 부분 일치 키워드
+    substr_keywords = ['불합격', 'fail', '不合格', '부적합']
+    return any(kw in s for kw in substr_keywords)
 
 # ==============================================================================
 # 고해상도 한글 차트 PNG 이미지 생성 헬퍼
 # ==============================================================================
 def create_chart_images(fail_summary_pie, top10_reasons, comp_pie_df, company_col):
-    setup_korean_font()
     palette = ['#2563EB', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#EC4899', '#06B6D4', '#F97316', '#14B8A6', '#6366F1']
 
-    fig1, ax1 = plt.subplots(figsize=(6.0, 4.2), dpi=200)
+    fig1, ax1 = plt.subplots(figsize=(6.0, 4.2), dpi=180)
     labels1 = fail_summary_pie['불합격 항목'].tolist()
     sizes1 = fail_summary_pie['발생 건수'].tolist()
     colors1 = [palette[i % len(palette)] if lbl != '기타' else '#64748B' for i, lbl in enumerate(labels1)]
@@ -222,7 +243,7 @@ def create_chart_images(fail_summary_pie, top10_reasons, comp_pie_df, company_co
     plt.close(fig1)
     buf1.seek(0)
 
-    fig2, ax2 = plt.subplots(figsize=(6.3, 4.2), dpi=200)
+    fig2, ax2 = plt.subplots(figsize=(6.3, 4.2), dpi=180)
     df_b = top10_reasons.iloc[::-1].reset_index(drop=True)
     y_labels = [f"{len(df_b)-i}. {r['불합격 항목']}" for i, r in df_b.iterrows()]
     x_vals = df_b['발생 건수'].tolist()
@@ -246,7 +267,7 @@ def create_chart_images(fail_summary_pie, top10_reasons, comp_pie_df, company_co
     plt.close(fig2)
     buf2.seek(0)
 
-    fig3, ax3 = plt.subplots(figsize=(6.0, 4.2), dpi=200)
+    fig3, ax3 = plt.subplots(figsize=(6.0, 4.2), dpi=180)
     labels3 = comp_pie_df[company_col].tolist()
     sizes3 = comp_pie_df['불합격 건수'].tolist()
     colors3 = [palette[i % len(palette)] if lbl != '기타' else '#64748B' for i, lbl in enumerate(labels3)]
@@ -274,9 +295,13 @@ def create_chart_images(fail_summary_pie, top10_reasons, comp_pie_df, company_co
     return buf1, buf2, buf3
 
 # ==============================================================================
-# 보고서 1) 4슬라이드 슬림 컨설팅 PPT 생성 (.pptx)
+# 보고서 1) 4슬라이드 슬림 컨설팅 PPT 생성 (캐싱 적용으로 속도·메모리 최적화)
 # ==============================================================================
-def build_visual_pptx(category_title, total_rows, pass_count, fail_count, fail_rate, fail_summary_pie, top10_reasons, company_fails, comp_pie_df, company_col):
+@st.cache_data(show_spinner=False)
+def build_visual_pptx_cached(
+    category_title, total_rows, pass_count, fail_count, fail_rate,
+    fail_summary_pie, top10_reasons, company_fails, comp_pie_df, company_col, guide_records
+):
     prs = Presentation()
     prs.slide_width = Inches(13.333)
     prs.slide_height = Inches(7.5)
@@ -384,11 +409,11 @@ def build_visual_pptx(category_title, total_rows, pass_count, fail_count, fail_r
         p_k2.font.color.rgb = col
         p_k2.space_before = Pt(10)
 
-    top1_nm = top10_reasons.iloc[0]['불합격 항목']
-    top1_cnt = int(top10_reasons.iloc[0]['발생 건수'])
-    top1_shr = top10_reasons.iloc[0]['점유율(%)']
-    top_comp_nm = str(company_fails.iloc[0][company_col])
-    top_comp_cnt = int(company_fails.iloc[0]['불합격 건수'])
+    top1_nm = top10_reasons.iloc[0]['불합격 항목'] if not top10_reasons.empty else "-"
+    top1_cnt = int(top10_reasons.iloc[0]['발생 건수']) if not top10_reasons.empty else 0
+    top1_shr = top10_reasons.iloc[0]['점유율(%)'] if not top10_reasons.empty else 0
+    top_comp_nm = str(company_fails.iloc[0][company_col]) if not company_fails.empty else "-"
+    top_comp_cnt = int(company_fails.iloc[0]['불합격 건수']) if not company_fails.empty else 0
 
     sum_box = s1.shapes.add_shape(1, Inches(0.75), Inches(5.8), Inches(11.83), Inches(1.2))
     sum_box.fill.solid()
@@ -477,7 +502,7 @@ def build_visual_pptx(category_title, total_rows, pass_count, fail_count, fail_r
         item_nm = str(r['불합격 항목'])
         cnt = int(r['발생 건수'])
         shr = r['점유율(%)']
-        g = get_improvement_guide(item_nm)
+        g = get_guide_lookup(guide_records, item_nm)
 
         c_bg = s4.shapes.add_shape(1, x_card, y_card, Inches(5.9), Inches(2.72))
         c_bg.fill.solid()
@@ -520,7 +545,7 @@ def build_visual_pptx(category_title, total_rows, pass_count, fail_count, fail_r
 # ==============================================================================
 # 보고서 2) 1페이지 요약 인포그래픽 PDF/인쇄 리포트
 # ==============================================================================
-def build_onepage_infographic_html(category_title, total_rows, pass_count, fail_count, fail_rate, top10_reasons, company_fails, company_col):
+def build_onepage_infographic_html(category_title, total_rows, pass_count, fail_count, fail_rate, top10_reasons, company_fails, company_col, guide_records):
     today_str = datetime.now().strftime("%Y.%m.%d")
     top5 = top10_reasons.head(5).reset_index(drop=True)
     max_v = top5['발생 건수'].max() if not top5.empty else 1
@@ -531,7 +556,7 @@ def build_onepage_infographic_html(category_title, total_rows, pass_count, fail_
         bars_html += f"""
         <div style="margin-bottom:8px;">
             <div style="display:flex; justify-content:space-between; font-size:11.5px; font-weight:700; margin-bottom:2px;">
-                <span>{i+1}위. {r['불합격 항목']}</span>
+                <span>{i+1}위. {esc(r['불합격 항목'])}</span>
                 <span style="color:#DC2626;">{int(r['발생 건수'])}건 ({r['점유율(%)']}%)</span>
             </div>
             <div style="background:#E2E8F0; height:10px; border-radius:5px;">
@@ -544,17 +569,17 @@ def build_onepage_infographic_html(category_title, total_rows, pass_count, fail_
     for i, r in company_fails.head(5).iterrows():
         cnt = int(r['불합격 건수'])
         shr = round(cnt / fail_count * 100, 1) if fail_count > 0 else 0
-        comp_rows += f"<tr><td style='font-weight:700; color:#1E3A8A;'>{i+1}</td><td style='text-align:left; font-weight:600;'>{r[company_col]}</td><td style='color:#DC2626; font-weight:700;'>{cnt}건</td><td>{shr}%</td></tr>"
+        comp_rows += f"<tr><td style='font-weight:700; color:#1E3A8A;'>{i+1}</td><td style='text-align:left; font-weight:600;'>{esc(r[company_col])}</td><td style='color:#DC2626; font-weight:700;'>{cnt}건</td><td>{shr}%</td></tr>"
 
     capa_html = ""
     for i, r in top10_reasons.head(3).iterrows():
         nm = r['불합격 항목']
-        g = get_improvement_guide(nm)
-        c_txt = g['cause'].replace('\n', ' ')
-        a_txt = g['action'].replace('\n', ' ')
+        g = get_guide_lookup(guide_records, nm)
+        c_txt = esc(g['cause']).replace('\n', ' ')
+        a_txt = esc(g['action']).replace('\n', ' ')
         capa_html += f"""
         <div style="background:#F8FAFC; border:1px solid #CBD5E1; border-left:4px solid #10B981; border-radius:6px; padding:8px 12px; margin-bottom:8px;">
-            <div style="font-size:12px; font-weight:800; color:#0F172A;">{i+1}위. {nm} ({int(r['발생 건수'])}건)</div>
+            <div style="font-size:12px; font-weight:800; color:#0F172A;">{i+1}위. {esc(nm)} ({int(r['발생 건수'])}건)</div>
             <div style="font-size:11px; color:#334155; margin-top:2px;"><strong>원인:</strong> {c_txt}</div>
             <div style="font-size:11px; color:#065F46; margin-top:2px;"><strong>대책:</strong> {a_txt}</div>
         </div>
@@ -562,11 +587,11 @@ def build_onepage_infographic_html(category_title, total_rows, pass_count, fail_
 
     top2_share = top10_reasons.head(2)['점유율(%)'].sum() if len(top10_reasons) >= 2 else (top10_reasons.iloc[0]['점유율(%)'] if len(top10_reasons)==1 else 0)
 
-    html = f"""<!DOCTYPE html>
+    html_doc = f"""<!DOCTYPE html>
 <html lang="ko">
 <head>
 <meta charset="UTF-8">
-<title>{category_title} 1페이지 요약 인포그래픽 리포트</title>
+<title>{esc(category_title)} 1페이지 요약 인포그래픽 리포트</title>
 <style>
     @page {{ size: A4 landscape; margin: 8mm; }}
     body {{ font-family: 'Malgun Gothic', sans-serif; margin: 0; padding: 16px; background: #E2E8F0; color: #1E293B; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
@@ -597,7 +622,7 @@ def build_onepage_infographic_html(category_title, total_rows, pass_count, fail_
     <div class="top-bar">
         <div>
             <span style="font-size:10px; font-weight:800; color:#2563EB; letter-spacing:1px;">EXECUTIVE ONE-PAGE QUALITY BRIEF</span>
-            <div style="font-size:20px; font-weight:900; color:#0F172A;">📦 {category_title} 품질(QA) 현황 1페이지 요약 보고서</div>
+            <div style="font-size:20px; font-weight:900; color:#0F172A;">📦 {esc(category_title)} 품질(QA) 현황 1페이지 요약 보고서</div>
         </div>
         <div style="text-align:right; font-size:11px; color:#475569;">
             <strong>FITI시험연구원 상해지사</strong> | 기준일: {today_str}
@@ -636,12 +661,12 @@ def build_onepage_infographic_html(category_title, total_rows, pass_count, fail_
 </div>
 </body>
 </html>"""
-    return html.encode("utf-8")
+    return html_doc.encode("utf-8")
 
 # ==============================================================================
 # 보고서 3) 업체별 개별 맞춤형 품질 분석 리포트
 # ==============================================================================
-def build_vendor_custom_report(category_title, vendor_name, df_vendor_all, df_vendor_fail, reason_col):
+def build_vendor_custom_report(category_title, vendor_name, df_vendor_all, df_vendor_fail, reason_col, guide_records):
     today_str = datetime.now().strftime("%Y년 %m월 %d일")
     v_total = len(df_vendor_all)
     v_fail = len(df_vendor_fail)
@@ -658,14 +683,14 @@ def build_vendor_custom_report(category_title, vendor_name, df_vendor_all, df_ve
         nm = r['불합격 항목']
         cnt = int(r['발생 건수'])
         shr = r['비중(%)']
-        g = get_improvement_guide(nm)
-        c_html = g['cause'].replace('\n', '<br>')
-        a_html = g['action'].replace('\n', '<br>')
-        reason_rows += f"<tr><td style='font-weight:700; color:#1E3A8A;'>{i+1}위</td><td style='text-align:left; font-weight:700;'>{nm}</td><td style='color:#DC2626; font-weight:800;'>{cnt}건</td><td>{shr}%</td></tr>"
+        g = get_guide_lookup(guide_records, nm)
+        c_html = esc(g['cause']).replace('\n', '<br>')
+        a_html = esc(g['action']).replace('\n', '<br>')
+        reason_rows += f"<tr><td style='font-weight:700; color:#1E3A8A;'>{i+1}위</td><td style='text-align:left; font-weight:700;'>{esc(nm)}</td><td style='color:#DC2626; font-weight:800;'>{cnt}건</td><td>{shr}%</td></tr>"
         capa_cards += f"""
         <div style="border:1px solid #CBD5E1; border-left:5px solid #2563EB; border-radius:8px; padding:14px 18px; margin-bottom:12px; background:#F8FAFC; page-break-inside:avoid;">
             <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
-                <strong style="font-size:15px; color:#0F172A;">[{i+1}순위 시정항목] {nm}</strong>
+                <strong style="font-size:15px; color:#0F172A;">[{i+1}순위 시정항목] {esc(nm)}</strong>
                 <span style="background:#FEE2E2; color:#B91C1C; padding:2px 10px; border-radius:12px; font-size:12px; font-weight:700;">귀사 불합격 {cnt}건 ({shr}%)</span>
             </div>
             <div style="font-size:13px; color:#334155; margin-bottom:4px;"><strong>▪ 주요 발생 원인:</strong><br>{c_html}</div>
@@ -673,11 +698,11 @@ def build_vendor_custom_report(category_title, vendor_name, df_vendor_all, df_ve
         </div>
         """
 
-    html = f"""<!DOCTYPE html>
+    html_doc = f"""<!DOCTYPE html>
 <html lang="ko">
 <head>
 <meta charset="UTF-8">
-<title>[{vendor_name}] 개별 품질(QA) 분석 및 시정조치 요청서</title>
+<title>[{esc(vendor_name)}] 개별 품질(QA) 분석 및 시정조치 요청서</title>
 <style>
     body {{ font-family: 'Malgun Gothic', sans-serif; color: #1E293B; margin: 0; padding: 30px; background: #FFFFFF; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
     .no-print-bar {{ max-width: 960px; margin: 0 auto 20px auto; background: #EFF6FF; border: 1px solid #BFDBFE; padding: 12px 16px; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; }}
@@ -698,15 +723,15 @@ def build_vendor_custom_report(category_title, vendor_name, df_vendor_all, df_ve
 </head>
 <body>
 <div class="no-print-bar">
-    <span style="font-size:13px; color:#1E40AF; font-weight:700;">🏢 [{vendor_name}] 전용 맞춤형 품질 피드백 리포트입니다. (PDF 저장 시 이 안내 바는 자동 제거됩니다)</span>
+    <span style="font-size:13px; color:#1E40AF; font-weight:700;">🏢 [{esc(vendor_name)}] 전용 맞춤형 품질 피드백 리포트입니다. (PDF 저장 시 이 안내 바는 자동 제거됩니다)</span>
     <button onclick="window.print()" style="background:#2563EB; color:white; border:none; padding:8px 16px; border-radius:6px; font-weight:700; cursor:pointer;">🖨️ PDF 저장 / 인쇄하기</button>
 </div>
 
 <div class="container">
     <div class="header">
         <div>
-            <div style="font-size:11px; font-weight:800; color:#2563EB; letter-spacing:1px;">VENDOR QUALITY FEEDBACK & CAPA REPORT ({category_title})</div>
-            <div style="font-size:24px; font-weight:900; color:#0F172A; margin-top:4px;">📋 [{vendor_name}] 품질 시험 분석 및 개선 가이드</div>
+            <div style="font-size:11px; font-weight:800; color:#2563EB; letter-spacing:1px;">VENDOR QUALITY FEEDBACK & CAPA REPORT ({esc(category_title)})</div>
+            <div style="font-size:24px; font-weight:900; color:#0F172A; margin-top:4px;">📋 [{esc(vendor_name)}] 품질 시험 분석 및 개선 가이드</div>
         </div>
         <div style="text-align:right; font-size:12px; color:#475569;">
             <strong>FITI Testing & Research Institute</strong><br>발행일자: {today_str}
@@ -715,7 +740,7 @@ def build_vendor_custom_report(category_title, vendor_name, df_vendor_all, df_ve
 
     <div style="background:#F1F5F9; border-radius:8px; padding:14px 18px; margin-bottom:20px; font-size:13px; line-height:1.6;">
         귀사의 지속적인 품질 향상과 무결점 납품 지원에 감사드립니다.<br>
-        본 리포트는 <strong>[{category_title}]</strong> 의뢰 건 중 <strong>{vendor_name}</strong>의 시험 결과를 심층 분석한 자료로, 불합격 발생 항목에 대한 근본 원인 파악 및 공정 개선(CAPA) 수립에 활용해 주시기 바랍니다.
+        본 리포트는 <strong>[{esc(category_title)}]</strong> 의뢰 건 중 <strong>{esc(vendor_name)}</strong>의 시험 결과를 심층 분석한 자료로, 불합격 발생 항목에 대한 근본 원인 파악 및 공정 개선(CAPA) 수립에 활용해 주시기 바랍니다.
     </div>
 
     <div class="kpi-grid">
@@ -736,12 +761,12 @@ def build_vendor_custom_report(category_title, vendor_name, df_vendor_all, df_ve
 </div>
 </body>
 </html>"""
-    return html.encode("utf-8")
+    return html_doc.encode("utf-8")
 
 # ==============================================================================
 # 공통 대시보드 렌더링 함수 (1~5번 카테고리 탭 공용)
 # ==============================================================================
-def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix, category_title):
+def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix, category_title, guide_records):
     total_rows = len(df_sub)
     fail_count = len(df_fail_sub)
     pass_count = total_rows - fail_count
@@ -778,19 +803,19 @@ def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix
             comp_pie_df = company_fails.copy()
 
         today_file = datetime.now().strftime("%Y%m%d")
-        pptx_bytes = build_visual_pptx(
+        pptx_bytes = build_visual_pptx_cached(
             category_title, total_rows, pass_count, fail_count, fail_rate,
-            fail_summary_pie, top10_reasons, company_fails, comp_pie_df, company_col
+            fail_summary_pie, top10_reasons, company_fails, comp_pie_df, company_col, guide_records
         )
         onepage_bytes = build_onepage_infographic_html(
             category_title, total_rows, pass_count, fail_count, fail_rate,
-            top10_reasons, company_fails, company_col
+            top10_reasons, company_fails, company_col, guide_records
         )
 
         with st.container():
             st.markdown(f"""
             <div style="background:#1E293B; border:1px solid #334155; border-left:5px solid #3B82F6; padding:12px 18px; border-radius:8px; margin-bottom:12px;">
-                <span style="color:#F8FAFC; font-weight:800; font-size:15px;">📤 [{category_title}] 전문가용 보고서 & 업체 맞춤형 리포트 내보내기</span>
+                <span style="color:#F8FAFC; font-weight:800; font-size:15px;">📤 [{esc(category_title)}] 전문가용 보고서 & 업체 맞춤형 리포트 내보내기</span>
                 <span style="color:#94A3B8; font-size:12.5px; margin-left:10px;">(7번 탭 '품질 개선 가이드' 시트 내용이 자동 반영됩니다)</span>
             </div>
             """, unsafe_allow_html=True)
@@ -826,7 +851,7 @@ def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix
                 df_v_all = df_sub[df_sub[company_col] == selected_vendor]
                 df_v_fail = df_fail_sub[df_fail_sub[company_col] == selected_vendor]
                 vendor_bytes = build_vendor_custom_report(
-                    category_title, selected_vendor, df_v_all, df_v_fail, reason_col
+                    category_title, selected_vendor, df_v_all, df_v_fail, reason_col, guide_records
                 )
                 safe_v_name = str(selected_vendor).replace("/", "_").replace("\\", "_")[:20]
                 st.download_button(
@@ -842,7 +867,7 @@ def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix
     st.markdown(f"""
 <div style="display: flex; gap: 20px; margin-bottom: 40px;">
     <div style="flex: 1; background: #1F2937; padding: 25px; border-radius: 12px; border: 1px solid #374151; border-left: 6px solid #3B82F6;">
-        <div style="color: #9CA3AF; font-size: 15px; font-weight: 700; margin-bottom: 8px;">[{category_title}] 총 검사 진행 건수</div>
+        <div style="color: #9CA3AF; font-size: 15px; font-weight: 700; margin-bottom: 8px;">[{esc(category_title)}] 총 검사 진행 건수</div>
         <div style="color: #F9FAFB; font-size: 32px; font-weight: 900;">{total_rows:,} <span style="font-size: 16px; font-weight: normal; color: #9CA3AF;">건</span></div>
     </div>
     <div style="flex: 1; background: #1F2937; padding: 25px; border-radius: 12px; border: 1px solid #374151; border-left: 6px solid #10B981;">
@@ -969,13 +994,13 @@ def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix
         for col in cross_tab_display.columns:
             val = row[col]
             if col == '신청업체명':
-                html_table += f"<td class='comp-col'>{val}</td>"
+                html_table += f"<td class='comp-col'>{esc(val)}</td>"
             elif col == '순위':
-                html_table += f"<td class='rank-col'>{val}</td>"
+                html_table += f"<td class='rank-col'>{esc(val)}</td>"
             elif col == '총 불합격 건수':
-                html_table += f"<td class='total-col'>{val}</td>"
+                html_table += f"<td class='total-col'>{esc(val)}</td>"
             else:
-                html_table += "<td class='zero-val'>0</td>" if val == 0 else f"<td class='nonzero-val'>{val}</td>"
+                html_table += "<td class='zero-val'>0</td>" if val == 0 else f"<td class='nonzero-val'>{esc(val)}</td>"
         html_table += "</tr>"
     html_table += "</tbody></table></div>"
     st.markdown(html_table, unsafe_allow_html=True)
@@ -989,17 +1014,17 @@ def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix
         item_name = row['불합격 항목']
         count = row['발생 건수']
         share = row['점유율(%)']
-        guide = get_improvement_guide(item_name)
+        guide = get_guide_lookup(guide_records, item_name)
         badge_color = color_map.get(item_name, '#3B82F6')
-        c_disp = guide["cause"].replace('\n', '<br>')
-        a_disp = guide["action"].replace('\n', '<br>')
+        c_disp = esc(guide["cause"]).replace('\n', '<br>')
+        a_disp = esc(guide["action"]).replace('\n', '<br>')
 
         card_html = (
             f'<div style="background: #1F2937; border: 1px solid #374151; border-left: 6px solid {badge_color}; '
             f'border-radius: 10px; padding: 18px 22px; margin-bottom: 14px;">'
             f'<div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">'
             f'<div style="font-size: 18px; font-weight: 800; color: #F9FAFB;">'
-            f'<span style="color: {badge_color}; margin-right: 6px;">{i+1}위.</span> {item_name}</div>'
+            f'<span style="color: {badge_color}; margin-right: 6px;">{i+1}위.</span> {esc(item_name)}</div>'
             f'<div style="background: rgba(239, 68, 68, 0.15); color: #F87171; padding: 4px 12px; '
             f'border-radius: 20px; font-size: 13px; font-weight: 700;">불합격 {count}건 ({share}%)</div></div>'
             f'<div style="font-size: 14px; color: #D1D5DB; margin-bottom: 8px; line-height: 1.55;">'
@@ -1034,11 +1059,12 @@ tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs([
     "🛠️ 7. 주요불합격 항목별 품질 개선 가이드"
 ])
 
+# 현재 7번 탭 가이드 레코드 스냅샷 (캐시 키용)
+guide_records_snapshot = st.session_state["guide_sheet_df"].to_dict("records")
+
 if uploaded_file is not None:
     try:
-        file_name = uploaded_file.name.lower()
-        engine = 'xlrd' if file_name.endswith('.xls') else 'openpyxl'
-        df = pd.read_excel(uploaded_file, engine=engine)
+        df = load_excel_cached(uploaded_file.getvalue(), uploaded_file.name)
 
         status_col = next((c for c in df.columns if any(k in str(c).lower() for k in ['판정', 'result', 'status', '합격'])), df.columns[0])
         reason_col = next((c for c in df.columns if any(k in str(c).lower() for k in ['시험항목', '사유', '불합격', '항목', 'reason', 'fail'])), df.columns[1] if len(df.columns) > 1 else df.columns[0])
@@ -1046,16 +1072,19 @@ if uploaded_file is not None:
         branch_col = next((c for c in df.columns if any(k in str(c).lower() for k in ['기타', '지사', '지역', '구분', '사무소', 'branch', 'region'])), None)
 
         df_clean = df.copy()
+        df_clean[status_col] = df_clean[status_col].fillna("").astype(str).str.strip()
         df_clean[reason_col] = (
-            df_clean[reason_col].astype(str)
+            df_clean[reason_col].fillna("").astype(str)
             .str.replace('일광견뢰도 : 제논아크법', '일광견뢰도', regex=False)
             .str.replace('폼알데하이드 함유량=본원', '폼알데하이드', regex=False)
             .str.replace('납(Pb) 함유량=본원', '납(Pb) 함유량', regex=False)
+            .str.strip()
+            .replace("", "미기재")
         )
-        df_clean[company_col] = df_clean[company_col].astype(str).str.strip()
+        df_clean[company_col] = df_clean[company_col].fillna("").astype(str).str.strip().replace("", "미기재")
 
         if branch_col:
-            branch_series = df_clean[branch_col].fillna('').astype(str).str.strip()
+            branch_series = df_clean[branch_col].fillna("").astype(str).str.strip()
         else:
             branch_series = df_clean[company_col]
 
@@ -1070,11 +1099,10 @@ if uploaded_file is not None:
         df_shenzhen = df_clean[mask_shenzhen]
         df_partners = df_clean[mask_partners]
 
-        fail_keywords = ['불합격', 'fail', '不合格', 'x', 'n', '부적합']
         def get_fail_df(target_df):
             if target_df.empty:
                 return target_df
-            m = target_df[status_col].astype(str).str.lower().apply(lambda x: any(kw in x for kw in fail_keywords))
+            m = target_df[status_col].apply(is_fail_status)
             return target_df[m].copy()
 
         all_fail_df = get_fail_df(df_clean)
@@ -1083,8 +1111,8 @@ if uploaded_file is not None:
             new_rows = []
             for item in all_fail_df[reason_col].dropna().unique():
                 item_str = str(item).strip()
-                if item_str and item_str != 'nan' and item_str not in existing_keys:
-                    g_default = get_improvement_guide(item_str)
+                if item_str and item_str not in ['nan', '미기재'] and item_str not in existing_keys:
+                    g_default = get_guide_lookup(guide_records_snapshot, item_str)
                     new_rows.append({
                         "시험항목": item_str,
                         "주요 원인": g_default["cause"],
@@ -1095,17 +1123,18 @@ if uploaded_file is not None:
                 st.session_state["guide_sheet_df"] = pd.concat(
                     [st.session_state["guide_sheet_df"], pd.DataFrame(new_rows)], ignore_index=True
                 )
+                guide_records_snapshot = st.session_state["guide_sheet_df"].to_dict("records")
 
         with tab1:
-            render_qa_dashboard(df_total, get_fail_df(df_total), reason_col, company_col, "tab_total", "다이소 TOTAL")
+            render_qa_dashboard(df_total, get_fail_df(df_total), reason_col, company_col, "tab_total", "다이소 TOTAL", guide_records_snapshot)
         with tab2:
-            render_qa_dashboard(df_shanghai, get_fail_df(df_shanghai), reason_col, company_col, "tab_shanghai", "다이소(상해)")
+            render_qa_dashboard(df_shanghai, get_fail_df(df_shanghai), reason_col, company_col, "tab_shanghai", "다이소(상해)", guide_records_snapshot)
         with tab3:
-            render_qa_dashboard(df_yiwu, get_fail_df(df_yiwu), reason_col, company_col, "tab_yiwu", "다이소(이우)")
+            render_qa_dashboard(df_yiwu, get_fail_df(df_yiwu), reason_col, company_col, "tab_yiwu", "다이소(이우)", guide_records_snapshot)
         with tab4:
-            render_qa_dashboard(df_shenzhen, get_fail_df(df_shenzhen), reason_col, company_col, "tab_shenzhen", "다이소(심천)")
+            render_qa_dashboard(df_shenzhen, get_fail_df(df_shenzhen), reason_col, company_col, "tab_shenzhen", "다이소(심천)", guide_records_snapshot)
         with tab5:
-            render_qa_dashboard(df_partners, get_fail_df(df_partners), reason_col, company_col, "tab_partners", "다이소 협력사")
+            render_qa_dashboard(df_partners, get_fail_df(df_partners), reason_col, company_col, "tab_partners", "다이소 협력사", guide_records_snapshot)
         with tab6:
             st.markdown("#### 📂 엑셀 원본 전체 데이터")
             st.dataframe(df, use_container_width=True, height=700)
@@ -1117,7 +1146,12 @@ else:
         with t:
             st.info("👈 좌측 상단의 사이드바를 열어 다이소 품질 관리 엑셀 파일을 업로드해 주세요.")
 
-# TAB 7: 주요불합격 항목별 품질 개선 가이드 (최대 6줄 다중행 입력 & 4배 확장 행 높이)
+# TAB 7: 주요불합격 항목별 품질 개선 가이드 (위젯 키 초기화로 행 삭제 꼬임 해결)
+def clear_guide_widget_keys():
+    for k in list(st.session_state.keys()):
+        if k.startswith("guide_item_") or k.startswith("guide_cause_") or k.startswith("guide_action_"):
+            del st.session_state[k]
+
 with tab7:
     st.markdown("### 🛠️ 주요불합격 항목별 품질 개선 가이드 (마스터 시트)")
     st.markdown("""
@@ -1149,6 +1183,7 @@ with tab7:
                 [st.session_state["guide_sheet_df"], pd.DataFrame([{"시험항목": "", "주요 원인": "", "개선 대책": ""}])],
                 ignore_index=True
             )
+            clear_guide_widget_keys()
             st.rerun()
     with top_c4:
         csv_guide = st.session_state["guide_sheet_df"].to_csv(index=False).encode("utf-8-sig")
@@ -1171,26 +1206,11 @@ with tab7:
         col_item, col_cause, col_action, col_del = st.columns([1.0, 2.2, 2.8, 0.5])
 
         with col_item:
-            val_item = st.text_area(
-                "시험항목명",
-                value=str(row.get("시험항목", "")),
-                height=155,
-                key=f"guide_item_{idx}"
-            )
+            val_item = st.text_area("시험항목명", value=str(row.get("시험항목", "")), height=155, key=f"guide_item_{idx}")
         with col_cause:
-            val_cause = st.text_area(
-                "주요 발생 원인 (최대 6줄 입력 가능)",
-                value=str(row.get("주요 원인", "")),
-                height=155,
-                key=f"guide_cause_{idx}"
-            )
+            val_cause = st.text_area("주요 발생 원인 (최대 6줄 입력 가능)", value=str(row.get("주요 원인", "")), height=155, key=f"guide_cause_{idx}")
         with col_action:
-            val_action = st.text_area(
-                "현장 공정 개선 대책 (CAPA, 최대 6줄 입력 가능)",
-                value=str(row.get("개선 대책", "")),
-                height=155,
-                key=f"guide_action_{idx}"
-            )
+            val_action = st.text_area("현장 공정 개선 대책 (CAPA, 최대 6줄 입력 가능)", value=str(row.get("개선 대책", "")), height=155, key=f"guide_action_{idx}")
         with col_del:
             st.markdown("<div style='height:45px;'></div>", unsafe_allow_html=True)
             del_clicked = st.button("🗑️", help="이 행 삭제", key=f"guide_del_{idx}")
@@ -1198,8 +1218,8 @@ with tab7:
         st.markdown('</div>', unsafe_allow_html=True)
 
         if del_clicked:
-            remaining = df_curr.drop(index=idx).reset_index(drop=True)
-            st.session_state["guide_sheet_df"] = remaining
+            st.session_state["guide_sheet_df"] = df_curr.drop(index=idx).reset_index(drop=True)
+            clear_guide_widget_keys()
             st.rerun()
 
         updated_rows.append({
@@ -1213,5 +1233,6 @@ with tab7:
         cleaned_df["시험항목"] = cleaned_df["시험항목"].astype(str).str.strip()
         cleaned_df = cleaned_df[cleaned_df["시험항목"] != ""].reset_index(drop=True)
         st.session_state["guide_sheet_df"] = cleaned_df
+        clear_guide_widget_keys()
         st.success("변경된 품질 개선 가이드가 1~5번 대시보드 및 모든 다운로드 보고서에 즉시 반영되었습니다!")
         st.rerun()
