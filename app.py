@@ -1,6 +1,5 @@
 import os
 import html
-import hashlib
 import streamlit as st
 import pandas as pd
 import plotly.express as px
@@ -25,37 +24,37 @@ st.set_page_config(
 # 7번 탭 다중행 에디터 스타일 (6줄 입력 및 4배 확장된 행 높이)
 st.markdown("""
 <style>
-    .guide-row-card {
-        background: #111827;
-        border: 1px solid #374151;
-        border-radius: 10px;
-        padding: 16px 18px 8px 18px;
-        margin-bottom: 16px;
-    }
-    .guide-row-badge {
-        display: inline-block;
-        background: #1E3A8A;
-        color: #93C5FD;
-        font-size: 12px;
-        font-weight: 800;
-        padding: 3px 10px;
-        border-radius: 999px;
-        margin-bottom: 10px;
-    }
-    div[data-testid="stTextArea"] textarea {
-        min-height: 155px !important;
-        line-height: 1.55 !important;
-        font-size: 13.5px !important;
-        padding: 12px 14px !important;
-        background-color: #1F2937 !important;
-        color: #F9FAFB !important;
-        border: 1px solid #4B5563 !important;
-        border-radius: 8px !important;
-        white-space: pre-wrap !important;
-    }
-    div[data-testid="stTextArea"] textarea:focus {
-        border-color: #3B82F6 !important;
-    }
+.guide-row-card {
+    background: #111827;
+    border: 1px solid #374151;
+    border-radius: 10px;
+    padding: 16px 18px 8px 18px;
+    margin-bottom: 16px;
+}
+.guide-row-badge {
+    display: inline-block;
+    background: #1E3A8A;
+    color: #93C5FD;
+    font-size: 12px;
+    font-weight: 800;
+    padding: 3px 10px;
+    border-radius: 999px;
+    margin-bottom: 10px;
+}
+div[data-testid="stTextArea"] textarea {
+    min-height: 155px !important;
+    line-height: 1.55 !important;
+    font-size: 13.5px !important;
+    padding: 12px 14px !important;
+    background-color: #1F2937 !important;
+    color: #F9FAFB !important;
+    border: 1px solid #4B5563 !important;
+    border-radius: 8px !important;
+    white-space: pre-wrap !important;
+}
+div[data-testid="stTextArea"] textarea:focus {
+    border-color: #3B82F6 !important;
+}
 </style>
 """, unsafe_allow_html=True)
 
@@ -206,10 +205,8 @@ def is_fail_status(val):
     s = str(val).strip().lower()
     if not s or s == 'nan':
         return False
-    # 정확히 일치할 때만 불합격으로 간주하는 단일 문자
     if s in ['x', 'n', 'f']:
         return True
-    # 부분 일치 키워드
     substr_keywords = ['불합격', 'fail', '不合格', '부적합']
     return any(kw in s for kw in substr_keywords)
 
@@ -295,7 +292,7 @@ def create_chart_images(fail_summary_pie, top10_reasons, comp_pie_df, company_co
     return buf1, buf2, buf3
 
 # ==============================================================================
-# 보고서 1) 4슬라이드 슬림 컨설팅 PPT 생성 (캐싱 적용으로 속도·메모리 최적화)
+# 보고서 1) 4슬라이드 슬림 컨설팅 PPT 생성 (캐싱 적용)
 # ==============================================================================
 @st.cache_data(show_spinner=False)
 def build_visual_pptx_cached(
@@ -524,14 +521,17 @@ def build_visual_pptx_cached(
         gp1.font.bold = True
         gp1.font.color.rgb = NAVY
 
+        cause_single = g['cause'].replace('\n', ' ')
+        action_single = g['action'].replace('\n', ' ')
+
         gp2 = gtf.add_paragraph()
-        gp2.text = f"▪ 원인: {g['cause'].replace(chr(10), ' ')}"
+        gp2.text = f"▪ 원인: {cause_single}"
         gp2.font.size = Pt(11)
         gp2.font.color.rgb = SLATE_DARK
         gp2.space_before = Pt(6)
 
         gp3 = gtf.add_paragraph()
-        gp3.text = f"▪ 대책: {g['action'].replace(chr(10), ' ')}"
+        gp3.text = f"▪ 대책: {action_single}"
         gp3.font.size = Pt(11)
         gp3.font.bold = True
         gp3.font.color.rgb = GREEN
@@ -585,7 +585,7 @@ def build_onepage_infographic_html(category_title, total_rows, pass_count, fail_
         </div>
         """
 
-    top2_share = top10_reasons.head(2)['점유율(%)'].sum() if len(top10_reasons) >= 2 else (top10_reasons.iloc[0]['점유율(%)'] if len(top10_reasons)==1 else 0)
+    top2_share = top10_reasons.head(2)['점유율(%)'].sum() if len(top10_reasons) >= 2 else (top10_reasons.iloc[0]['점유율(%)'] if len(top10_reasons) == 1 else 0)
 
     html_doc = f"""<!DOCTYPE html>
 <html lang="ko">
@@ -771,6 +771,7 @@ def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix
     fail_count = len(df_fail_sub)
     pass_count = total_rows - fail_count
     fail_rate = (fail_count / total_rows * 100) if total_rows > 0 else 0
+    pass_rate = (pass_count / total_rows * 100) if total_rows > 0 else 0
 
     if total_rows == 0:
         st.info(f"'{category_title}' 카테고리에 해당하는 검사 데이터가 없습니다.")
@@ -786,7 +787,7 @@ def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix
         if cond_others.any():
             others_count = fail_summary.loc[cond_others, '발생 건수'].sum()
             fail_summary_pie = fail_summary[~cond_others].copy().sort_values('발생 건수', ascending=False)
-            others_df = pd.DataFrame([{'불합격 항목': '기타', '발생 건수': others_count, '점유율(%)': round((others_count/fail_count)*100, 1)}])
+            others_df = pd.DataFrame([{'불합격 항목': '기타', '발생 건수': others_count, '점유율(%)': round((others_count / fail_count) * 100, 1)}])
             fail_summary_pie = pd.concat([fail_summary_pie, others_df], ignore_index=True)
         else:
             fail_summary_pie = fail_summary.sort_values('발생 건수', ascending=False)
@@ -813,12 +814,13 @@ def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix
         )
 
         with st.container():
-            st.markdown(f"""
-            <div style="background:#1E293B; border:1px solid #334155; border-left:5px solid #3B82F6; padding:12px 18px; border-radius:8px; margin-bottom:12px;">
-                <span style="color:#F8FAFC; font-weight:800; font-size:15px;">📤 [{esc(category_title)}] 전문가용 보고서 & 업체 맞춤형 리포트 내보내기</span>
-                <span style="color:#94A3B8; font-size:12.5px; margin-left:10px;">(7번 탭 '품질 개선 가이드' 시트 내용이 자동 반영됩니다)</span>
-            </div>
-            """, unsafe_allow_html=True)
+            st.markdown(
+                f'<div style="background:#1E293B; border:1px solid #334155; border-left:5px solid #3B82F6; padding:12px 18px; border-radius:8px; margin-bottom:12px;">'
+                f'<span style="color:#F8FAFC; font-weight:800; font-size:15px;">📤 [{esc(category_title)}] 전문가용 보고서 & 업체 맞춤형 리포트 내보내기</span>'
+                f'<span style="color:#94A3B8; font-size:12.5px; margin-left:10px;">(7번 탭 \'품질 개선 가이드\' 시트 내용이 자동 반영됩니다)</span>'
+                f'</div>',
+                unsafe_allow_html=True
+            )
 
             c_btn1, c_btn2, c_sel, c_btn3 = st.columns([1.2, 1.2, 1.3, 1.3])
             with c_btn1:
@@ -864,24 +866,42 @@ def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix
                 )
         st.markdown("<div style='margin-bottom:20px;'></div>", unsafe_allow_html=True)
 
+    # --- 상단 KPI 카드 ---
     st.markdown(f"""
-<div style="display: flex; gap: 20px; margin-bottom: 40px;">
-    <div style="flex: 1; background: #1F2937; padding: 25px; border-radius: 12px; border: 1px solid #374151; border-left: 6px solid #3B82F6;">
-        <div style="color: #9CA3AF; font-size: 15px; font-weight: 700; margin-bottom: 8px;">[{esc(category_title)}] 총 검사 진행 건수</div>
-        <div style="color: #F9FAFB; font-size: 32px; font-weight: 900;">{total_rows:,} <span style="font-size: 16px; font-weight: normal; color: #9CA3AF;">건</span></div>
-    </div>
-    <div style="flex: 1; background: #1F2937; padding: 25px; border-radius: 12px; border: 1px solid #374151; border-left: 6px solid #10B981;">
-        <div style="color: #9CA3AF; font-size: 15px; font-weight: 700; margin-bottom: 8px;">최종 합격 건수</div>
-        <div style="color: #10B981; font-size: 32px; font-weight: 900;">{pass_count:,} <span style="font-size: 16px; font-weight: normal; color: #9CA3AF;">건</span></div>
-    </div>
-    <div style="flex: 1; background: #1F2937; padding: 25px; border-radius: 12px; border: 1px solid #374151; border-left: 6px solid #EF4444;">
-        <div style="color: #9CA3AF; font-size: 15px; font-weight: 700; margin-bottom: 8px;">최종 불합격 건수</div>
-        <div style="color: #EF4444; font-size: 32px; font-weight: 900;">{fail_count:,} <span style="font-size: 16px; font-weight: normal; color: #9CA3AF;">건</span></div>
-    </div>
-    <div style="flex: 1; background: #1F2937; padding: 25px; border-radius: 12px; border: 1px solid #374151; border-left: 6px solid #8B5CF6;">
-        <div style="color: #9CA3AF; font-size: 15px; font-weight: 700; margin-bottom: 8px;">종합 불합격률(Defect Rate)</div>
-        <div style="color: #8B5CF6; font-size: 32px; font-weight: 900;">{fail_rate:.1f}%</div>
-    </div>
+<div style="display: flex; gap: 20px; margin-bottom: 24px;">
+<div style="flex: 1; background: #1F2937; padding: 25px; border-radius: 12px; border: 1px solid #374151; border-left: 6px solid #3B82F6;">
+<div style="color: #9CA3AF; font-size: 15px; font-weight: 700; margin-bottom: 8px;">[{esc(category_title)}] 총 검사 진행 건수</div>
+<div style="color: #F9FAFB; font-size: 32px; font-weight: 900;">{total_rows:,} <span style="font-size: 16px; font-weight: normal; color: #9CA3AF;">건</span></div>
+</div>
+<div style="flex: 1; background: #1F2937; padding: 25px; border-radius: 12px; border: 1px solid #374151; border-left: 6px solid #10B981;">
+<div style="color: #9CA3AF; font-size: 15px; font-weight: 700; margin-bottom: 8px;">최종 합격 건수</div>
+<div style="color: #10B981; font-size: 32px; font-weight: 900;">{pass_count:,} <span style="font-size: 16px; font-weight: normal; color: #9CA3AF;">건</span></div>
+</div>
+<div style="flex: 1; background: #1F2937; padding: 25px; border-radius: 12px; border: 1px solid #374151; border-left: 6px solid #EF4444;">
+<div style="color: #9CA3AF; font-size: 15px; font-weight: 700; margin-bottom: 8px;">최종 불합격 건수</div>
+<div style="color: #EF4444; font-size: 32px; font-weight: 900;">{fail_count:,} <span style="font-size: 16px; font-weight: normal; color: #9CA3AF;">건</span></div>
+</div>
+<div style="flex: 1; background: #1F2937; padding: 25px; border-radius: 12px; border: 1px solid #374151; border-left: 6px solid #8B5CF6;">
+<div style="color: #9CA3AF; font-size: 15px; font-weight: 700; margin-bottom: 8px;">종합 불합격률(Defect Rate)</div>
+<div style="color: #8B5CF6; font-size: 32px; font-weight: 900;">{fail_rate:.1f}%</div>
+</div>
+</div>
+""", unsafe_allow_html=True)
+
+    # --- 전체 합격률(Pass Rate) 현황 바 (불합격 항목별 점유율 위) ---
+    pass_bar_text = f"합격 {pass_rate:.1f}%" if pass_rate >= 12 else ""
+    st.markdown(f"""
+<div style="background: #1F2937; border: 1px solid #374151; border-radius: 12px; padding: 20px 24px; margin-bottom: 36px;">
+<div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 12px; flex-wrap: wrap; gap: 8px;">
+<div style="font-size: 17px; font-weight: 800; color: #F9FAFB;">✅ [{esc(category_title)}] 전체 합격률 (Pass Rate)</div>
+<div>
+<span style="font-size: 28px; font-weight: 900; color: #10B981;">{pass_rate:.1f}%</span>
+<span style="font-size: 14px; color: #9CA3AF; margin-left: 8px;">(합격 {pass_count:,}건 / 전체 {total_rows:,}건 · 불합격 {fail_rate:.1f}%)</span>
+</div>
+</div>
+<div style="width: 100%; height: 22px; background-color: #EF4444; border-radius: 999px; overflow: hidden; display: flex;">
+<div style="width: {pass_rate:.2f}%; height: 100%; background: linear-gradient(90deg, #059669, #10B981); display: flex; align-items: center; justify-content: center; color: #FFFFFF; font-size: 12px; font-weight: 800;">{pass_bar_text}</div>
+</div>
 </div>
 """, unsafe_allow_html=True)
 
@@ -972,15 +992,15 @@ def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix
 
     html_table = """
 <style>
-    .qa-full-table { width: 100%; border-collapse: collapse; background-color: #111827; color: #F9FAFB; font-size: 13px; border: 1px solid #374151; table-layout: auto; }
-    .qa-full-table th { background-color: #1F2937; color: #F3F4F6; font-weight: 700; padding: 10px 4px; border: 1px solid #374151; text-align: center; vertical-align: middle; line-height: 1.3; word-break: keep-all; }
-    .qa-full-table td { padding: 8px 4px; border: 1px solid #374151; text-align: center; vertical-align: middle; }
-    .qa-full-table td.comp-col { text-align: left; padding-left: 10px; font-weight: 600; white-space: nowrap; }
-    .qa-full-table td.rank-col { font-weight: 700; color: #60A5FA; white-space: nowrap; }
-    .qa-full-table td.total-col { font-weight: 800; color: #F87171; background-color: rgba(239, 68, 68, 0.08); }
-    .qa-full-table tr:hover td { background-color: #1E293B; }
-    .zero-val { color: #4B5563; }
-    .nonzero-val { color: #F9FAFB; font-weight: 700; }
+.qa-full-table { width: 100%; border-collapse: collapse; background-color: #111827; color: #F9FAFB; font-size: 13px; border: 1px solid #374151; table-layout: auto; }
+.qa-full-table th { background-color: #1F2937; color: #F3F4F6; font-weight: 700; padding: 10px 4px; border: 1px solid #374151; text-align: center; vertical-align: middle; line-height: 1.3; word-break: keep-all; }
+.qa-full-table td { padding: 8px 4px; border: 1px solid #374151; text-align: center; vertical-align: middle; }
+.qa-full-table td.comp-col { text-align: left; padding-left: 10px; font-weight: 600; white-space: nowrap; }
+.qa-full-table td.rank-col { font-weight: 700; color: #60A5FA; white-space: nowrap; }
+.qa-full-table td.total-col { font-weight: 800; color: #F87171; background-color: rgba(239, 68, 68, 0.08); }
+.qa-full-table tr:hover td { background-color: #1E293B; }
+.zero-val { color: #4B5563; }
+.nonzero-val { color: #F9FAFB; font-weight: 700; }
 </style>
 <div style="width: 100%; overflow-x: auto;">
 <table class="qa-full-table"><thead><tr>
@@ -1146,7 +1166,7 @@ else:
         with t:
             st.info("👈 좌측 상단의 사이드바를 열어 다이소 품질 관리 엑셀 파일을 업로드해 주세요.")
 
-# TAB 7: 주요불합격 항목별 품질 개선 가이드 (위젯 키 초기화로 행 삭제 꼬임 해결)
+# TAB 7: 주요불합격 항목별 품질 개선 가이드
 def clear_guide_widget_keys():
     for k in list(st.session_state.keys()):
         if k.startswith("guide_item_") or k.startswith("guide_cause_") or k.startswith("guide_action_"):
@@ -1154,12 +1174,13 @@ def clear_guide_widget_keys():
 
 with tab7:
     st.markdown("### 🛠️ 주요불합격 항목별 품질 개선 가이드 (마스터 시트)")
-    st.markdown("""
-    <div style="background:#1E293B; border:1px solid #334155; border-left:5px solid #10B981; padding:12px 18px; border-radius:8px; margin-bottom:18px; font-size:14px; color:#E2E8F0;">
-        💡 각 항목의 입력란이 <strong>약 6줄 분량·기존 대비 약 4배 세로 높이</strong>로 넓어졌습니다. <code>Enter</code>로 줄바꿈하며 내용을 길게 작성·수정할 수 있습니다.<br>
-        수정 후 <strong>[✅ 시트 변경사항 적용하기]</strong>를 누르면 <strong>1~5번 대시보드 및 모든 다운로드 보고서에 즉시 반영</strong>되며, <strong>[📊 표 전체 엑셀 다운로드 (.xlsx)]</strong>로 전체 내용을 내려받을 수 있습니다.
-    </div>
-    """, unsafe_allow_html=True)
+    st.markdown(
+        '<div style="background:#1E293B; border:1px solid #334155; border-left:5px solid #10B981; padding:12px 18px; border-radius:8px; margin-bottom:18px; font-size:14px; color:#E2E8F0;">'
+        '💡 각 항목의 입력란이 <strong>약 6줄 분량·기존 대비 약 4배 세로 높이</strong>로 넓어졌습니다. <code>Enter</code>로 줄바꿈하며 내용을 길게 작성·수정할 수 있습니다.<br>'
+        '수정 후 <strong>[✅ 시트 변경사항 적용하기]</strong>를 누르면 <strong>1~5번 대시보드 및 모든 다운로드 보고서에 즉시 반영</strong>되며, <strong>[📊 표 전체 엑셀 다운로드 (.xlsx)]</strong>로 전체 내용을 내려받을 수 있습니다.'
+        '</div>',
+        unsafe_allow_html=True
+    )
 
     top_c1, top_c2, top_c3, top_c4 = st.columns([1.2, 1.3, 1.2, 1.3])
     with top_c1:
