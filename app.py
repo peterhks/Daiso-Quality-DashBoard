@@ -1089,7 +1089,7 @@ if uploaded_file is not None:
         status_col = next((c for c in df.columns if any(k in str(c).lower() for k in ['판정', 'result', 'status', '합격'])), df.columns[0])
         reason_col = next((c for c in df.columns if any(k in str(c).lower() for k in ['시험항목', '사유', '불합격', '항목', 'reason', 'fail'])), df.columns[1] if len(df.columns) > 1 else df.columns[0])
         company_col = next((c for c in df.columns if any(k in str(c).lower() for k in ['신청업체', '업체', '신청인', '협력사', 'client', 'company'])), df.columns[2] if len(df.columns) > 2 else df.columns[0])
-        branch_col = next((c for c in df.columns if any(k in str(c).lower() for k in ['기타', '지사', '지역', '구분', '사무소', 'branch', 'region'])), None)
+        branch_col = next((c for c in df.columns if any(k in str(c).lower() for k in ['비고', '기타', '지사', '지역', '구분', '사무소', 'branch', 'region', 'remark'])), None)
 
         df_clean = df.copy()
         df_clean[status_col] = df_clean[status_col].fillna("").astype(str).str.strip()
