@@ -1103,14 +1103,15 @@ if uploaded_file is not None:
         )
         df_clean[company_col] = df_clean[company_col].fillna("").astype(str).str.strip().replace("", "미기재")
 
+        # 비고란 맨 앞 2글자 기준으로 지사 분류 (상해/이우/심천 외에는 모두 다이소 협력사)
         if branch_col:
-            branch_series = df_clean[branch_col].fillna("").astype(str).str.strip()
+            branch_prefix = df_clean[branch_col].fillna("").astype(str).str.strip().str[:2]
         else:
-            branch_series = df_clean[company_col]
+            branch_prefix = pd.Series("", index=df_clean.index)
 
-        mask_shanghai = branch_series.str.contains('상해|상하이|shanghai', case=False, na=False)
-        mask_yiwu = branch_series.str.contains('이우|yiwu', case=False, na=False)
-        mask_shenzhen = branch_series.str.contains('심천|선전|shenzhen', case=False, na=False)
+        mask_shanghai = branch_prefix == '상해'
+        mask_yiwu = branch_prefix == '이우'
+        mask_shenzhen = branch_prefix == '심천'
         mask_partners = ~(mask_shanghai | mask_yiwu | mask_shenzhen)
 
         df_total = df_clean
