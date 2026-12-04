@@ -211,88 +211,113 @@ def is_fail_status(val):
     return any(kw in s for kw in substr_keywords)
 
 # ==============================================================================
-# 고해상도 한글 차트 PNG 이미지 생성 헬퍼
+# 다크 모드 전용 고해상도 한글 차트 PNG 이미지 생성 헬퍼 (PPT 4장 삽입용)
 # ==============================================================================
-def create_chart_images(fail_summary_pie, top10_reasons, comp_pie_df, company_col):
-    palette = ['#2563EB', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#EC4899', '#06B6D4', '#F97316', '#14B8A6', '#6366F1']
+def create_dark_chart_images(fail_summary_pie, top10_reasons, comp_pie_df, company_col):
+    palette = ['#3B82F6', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#EC4899', '#06B6D4', '#F97316', '#14B8A6', '#6366F1']
+    card_bg = '#111827'
+    text_main = '#F9FAFB'
+    text_sub = '#9CA3AF'
 
+    # 1) 불합격 항목 점유율 다크 도넛 차트
     fig1, ax1 = plt.subplots(figsize=(6.0, 4.2), dpi=180)
+    fig1.patch.set_facecolor(card_bg)
+    ax1.set_facecolor(card_bg)
     labels1 = fail_summary_pie['불합격 항목'].tolist()
     sizes1 = fail_summary_pie['발생 건수'].tolist()
-    colors1 = [palette[i % len(palette)] if lbl != '기타' else '#64748B' for i, lbl in enumerate(labels1)]
+    colors1 = [palette[i % len(palette)] if lbl != '기타' else '#4B5563' for i, lbl in enumerate(labels1)]
 
     wedges, _, autotexts = ax1.pie(
         sizes1, labels=None, autopct='%1.1f%%', startangle=90, counterclock=False,
         colors=colors1, pctdistance=0.76,
-        wedgeprops=dict(width=0.44, edgecolor='white', linewidth=2)
+        wedgeprops=dict(width=0.44, edgecolor=card_bg, linewidth=2)
     )
     for at in autotexts:
-        at.set_color('white')
+        at.set_color('#FFFFFF')
         at.set_fontsize(9)
         at.set_weight('bold')
-    leg1 = ax1.legend(wedges, [f"{l} ({s}건)" for l, s in zip(labels1, sizes1)], loc="center left", bbox_to_anchor=(0.95, 0.5), frameon=False, prop=KR_FONT_PROP)
+    leg1 = ax1.legend(
+        wedges, [f"{l} ({s}건)" for l, s in zip(labels1, sizes1)],
+        loc="center left", bbox_to_anchor=(0.95, 0.5), frameon=False, prop=KR_FONT_PROP
+    )
     for t in leg1.get_texts():
         t.set_fontsize(9.5)
-    ax1.set_title("불합격 항목별 점유율", fontproperties=KR_FONT_PROP, fontsize=12, fontweight='bold', color='#0F172A', pad=10)
+        t.set_color(text_main)
+    ax1.set_title("불합격 항목별 점유율", fontproperties=KR_FONT_PROP, fontsize=12, fontweight='bold', color=text_main, pad=10)
     plt.tight_layout()
     buf1 = BytesIO()
-    fig1.savefig(buf1, format='png', bbox_inches='tight', transparent=True)
+    fig1.savefig(buf1, format='png', bbox_inches='tight', facecolor=card_bg)
     plt.close(fig1)
     buf1.seek(0)
 
+    # 2) Top 10 불합격 빈도 다크 가로 막대 차트
     fig2, ax2 = plt.subplots(figsize=(6.3, 4.2), dpi=180)
+    fig2.patch.set_facecolor(card_bg)
+    ax2.set_facecolor(card_bg)
     df_b = top10_reasons.iloc[::-1].reset_index(drop=True)
     y_labels = [f"{len(df_b)-i}. {r['불합격 항목']}" for i, r in df_b.iterrows()]
     x_vals = df_b['발생 건수'].tolist()
-    bars = ax2.barh(y_labels, x_vals, color='#2563EB', height=0.58)
+    bars = ax2.barh(y_labels, x_vals, color='#3B82F6', height=0.58)
     ax2.set_xlim(0, max(x_vals) * 1.25 if x_vals else 10)
     ax2.spines['top'].set_visible(False)
     ax2.spines['right'].set_visible(False)
-    ax2.spines['bottom'].set_color('#CBD5E1')
-    ax2.spines['left'].set_color('#CBD5E1')
+    ax2.spines['bottom'].set_color('#374151')
+    ax2.spines['left'].set_color('#374151')
+    ax2.tick_params(axis='x', colors=text_sub, labelsize=8.5)
     for lbl in ax2.get_yticklabels():
         if KR_FONT_PROP:
             lbl.set_fontproperties(KR_FONT_PROP)
         lbl.set_fontsize(9.5)
-        lbl.set_color('#1E293B')
+        lbl.set_color(text_main)
     for bar, val in zip(bars, x_vals):
-        ax2.text(val + max(x_vals)*0.02, bar.get_y() + bar.get_height()/2, f"{int(val)}건", fontproperties=KR_FONT_PROP, va='center', fontsize=9.5, fontweight='bold', color='#DC2626')
-    ax2.set_title("주요 불합격 빈도 순위 (Top 10)", fontproperties=KR_FONT_PROP, fontsize=12, fontweight='bold', color='#0F172A', pad=10)
+        ax2.text(
+            val + max(x_vals) * 0.02, bar.get_y() + bar.get_height() / 2,
+            f"{int(val)}건", fontproperties=KR_FONT_PROP, va='center',
+            fontsize=9.5, fontweight='bold', color='#F87171'
+        )
+    ax2.set_title("주요 불합격 빈도 순위 (Top 10)", fontproperties=KR_FONT_PROP, fontsize=12, fontweight='bold', color=text_main, pad=10)
     plt.tight_layout()
     buf2 = BytesIO()
-    fig2.savefig(buf2, format='png', bbox_inches='tight', transparent=True)
+    fig2.savefig(buf2, format='png', bbox_inches='tight', facecolor=card_bg)
     plt.close(fig2)
     buf2.seek(0)
 
+    # 3) 신청업체별 불합격 현황 다크 도넛 차트
     fig3, ax3 = plt.subplots(figsize=(6.0, 4.2), dpi=180)
+    fig3.patch.set_facecolor(card_bg)
+    ax3.set_facecolor(card_bg)
     labels3 = comp_pie_df[company_col].tolist()
     sizes3 = comp_pie_df['불합격 건수'].tolist()
-    colors3 = [palette[i % len(palette)] if lbl != '기타' else '#64748B' for i, lbl in enumerate(labels3)]
+    colors3 = [palette[i % len(palette)] if lbl != '기타' else '#4B5563' for i, lbl in enumerate(labels3)]
 
     wedges3, _, autotexts3 = ax3.pie(
         sizes3, labels=None, autopct='%1.1f%%', startangle=90, counterclock=False,
         colors=colors3, pctdistance=0.76,
-        wedgeprops=dict(width=0.44, edgecolor='white', linewidth=2)
+        wedgeprops=dict(width=0.44, edgecolor=card_bg, linewidth=2)
     )
     for at in autotexts3:
-        at.set_color('white')
+        at.set_color('#FFFFFF')
         at.set_fontsize(9)
         at.set_weight('bold')
     short_labels3 = [f"{str(l)[:13]} ({s}건)" for l, s in zip(labels3, sizes3)]
-    leg3 = ax3.legend(wedges3, short_labels3, loc="center left", bbox_to_anchor=(0.95, 0.5), frameon=False, prop=KR_FONT_PROP)
+    leg3 = ax3.legend(
+        wedges3, short_labels3, loc="center left", bbox_to_anchor=(0.95, 0.5),
+        frameon=False, prop=KR_FONT_PROP
+    )
     for t in leg3.get_texts():
         t.set_fontsize(9.5)
-    ax3.set_title("신청업체별 불합격 비중 (Top 6 및 기타)", fontproperties=KR_FONT_PROP, fontsize=12, fontweight='bold', color='#0F172A', pad=10)
+        t.set_color(text_main)
+    ax3.set_title("신청업체별 불합격 비중 (Top 6 및 기타)", fontproperties=KR_FONT_PROP, fontsize=12, fontweight='bold', color=text_main, pad=10)
     plt.tight_layout()
     buf3 = BytesIO()
-    fig3.savefig(buf3, format='png', bbox_inches='tight', transparent=True)
+    fig3.savefig(buf3, format='png', bbox_inches='tight', facecolor=card_bg)
     plt.close(fig3)
     buf3.seek(0)
 
     return buf1, buf2, buf3
 
 # ==============================================================================
-# 보고서 1) 4슬라이드 슬림 컨설팅 PPT 생성 (캐싱 적용)
+# 보고서 1) 다크 모드 벤토 그리드 4슬라이드 전문가 PPT 생성 (.pptx)
 # ==============================================================================
 @st.cache_data(show_spinner=False)
 def build_visual_pptx_cached(
@@ -304,27 +329,35 @@ def build_visual_pptx_cached(
     prs.slide_height = Inches(7.5)
     blank_layout = prs.slide_layouts[6]
     today_str = datetime.now().strftime("%Y.%m.%d")
+    pass_rate = (pass_count / total_rows * 100) if total_rows > 0 else 0
 
-    NAVY = RGBColor(15, 23, 42)
-    SLATE_DARK = RGBColor(30, 41, 59)
-    ACCENT_BLUE = RGBColor(37, 99, 235)
-    RED = RGBColor(220, 38, 38)
-    GREEN = RGBColor(5, 150, 105)
-    PURPLE = RGBColor(124, 58, 237)
-    WHITE = RGBColor(255, 255, 255)
-    BG_SOFT = RGBColor(248, 250, 252)
-    BORDER = RGBColor(226, 232, 240)
-    TEXT_MUTED = RGBColor(100, 116, 139)
+    # 다크 모드 벤토 그리드 컬러 팔레트
+    CANVAS_DARK = RGBColor(11, 15, 25)
+    CARD_DARK = RGBColor(17, 24, 39)
+    CARD_ELEVATED = RGBColor(31, 41, 55)
+    BORDER_DARK = RGBColor(55, 65, 81)
+    ACCENT_BLUE = RGBColor(59, 130, 246)
+    EMERALD = RGBColor(16, 185, 129)
+    CORAL_RED = RGBColor(248, 113, 113)
+    PURPLE = RGBColor(167, 139, 250)
+    AMBER = RGBColor(251, 191, 36)
+    TEXT_WHITE = RGBColor(249, 250, 251)
+    TEXT_GRAY = RGBColor(156, 163, 175)
 
-    img_pie, img_bar, img_comp = create_chart_images(fail_summary_pie, top10_reasons, comp_pie_df, company_col)
+    img_pie, img_bar, img_comp = create_dark_chart_images(fail_summary_pie, top10_reasons, comp_pie_df, company_col)
 
-    def add_modern_header(slide, step_tag, title_text):
-        top_line = slide.shapes.add_shape(1, Inches(0), Inches(0), Inches(13.333), Inches(0.08))
-        top_line.fill.solid()
-        top_line.fill.fore_color.rgb = ACCENT_BLUE
-        top_line.line.fill.background()
+    def apply_dark_canvas(slide, step_tag, title_text):
+        bg = slide.shapes.add_shape(1, Inches(0), Inches(0), Inches(13.333), Inches(7.5))
+        bg.fill.solid()
+        bg.fill.fore_color.rgb = CANVAS_DARK
+        bg.line.fill.background()
 
-        tb = slide.shapes.add_textbox(Inches(0.65), Inches(0.28), Inches(9.5), Inches(0.75))
+        top_bar = slide.shapes.add_shape(1, Inches(0), Inches(0), Inches(13.333), Inches(0.06))
+        top_bar.fill.solid()
+        top_bar.fill.fore_color.rgb = ACCENT_BLUE
+        top_bar.line.fill.background()
+
+        tb = slide.shapes.add_textbox(Inches(0.65), Inches(0.25), Inches(9.6), Inches(0.75))
         tf = tb.text_frame
         p0 = tf.paragraphs[0]
         p0.text = step_tag
@@ -336,128 +369,148 @@ def build_visual_pptx_cached(
         p1.text = title_text
         p1.font.size = Pt(22)
         p1.font.bold = True
-        p1.font.color.rgb = NAVY
+        p1.font.color.rgb = TEXT_WHITE
         p1.space_before = Pt(2)
 
-        tb_r = slide.shapes.add_textbox(Inches(10.0), Inches(0.35), Inches(2.68), Inches(0.5))
+        tb_r = slide.shapes.add_textbox(Inches(10.1), Inches(0.32), Inches(2.58), Inches(0.5))
         p_r = tb_r.text_frame.paragraphs[0]
-        p_r.text = f"FITI QA REPORT  |  {today_str}"
+        p_r.text = f"FITI QA BRIEF  |  {today_str}"
         p_r.alignment = PP_ALIGN.RIGHT
         p_r.font.size = Pt(10)
-        p_r.font.color.rgb = TEXT_MUTED
+        p_r.font.color.rgb = TEXT_GRAY
 
+    # [슬라이드 1] Executive Summary (KPI 4종 + 전체 합격률 바 + Key Insight)
     s1 = prs.slides.add_slide(blank_layout)
-    hero = s1.shapes.add_shape(1, Inches(0), Inches(0), Inches(13.333), Inches(3.25))
-    hero.fill.solid()
-    hero.fill.fore_color.rgb = NAVY
-    hero.line.fill.background()
-
-    tb1 = s1.shapes.add_textbox(Inches(0.75), Inches(0.65), Inches(11.8), Inches(2.1))
-    tf1 = tb1.text_frame
-    p_tag = tf1.paragraphs[0]
-    p_tag.text = "EXECUTIVE QUALITY ANALYTICS BRIEF"
-    p_tag.font.size = Pt(12)
-    p_tag.font.bold = True
-    p_tag.font.color.rgb = RGBColor(96, 165, 250)
-
-    p_title = tf1.add_paragraph()
-    p_title.text = f"{category_title} 품질(QA) 시험 결과 핵심 요약"
-    p_title.font.size = Pt(32)
-    p_title.font.bold = True
-    p_title.font.color.rgb = WHITE
-    p_title.space_before = Pt(8)
-
-    p_meta = tf1.add_paragraph()
-    p_meta.text = f"FITI시험연구원 상해지사  ·  보고 기준일: {today_str}"
-    p_meta.font.size = Pt(13)
-    p_meta.font.color.rgb = RGBColor(148, 163, 184)
-    p_meta.space_before = Pt(10)
+    apply_dark_canvas(s1, "01 | EXECUTIVE SUMMARY", f"{category_title} 품질(QA) 핵심 지표 및 합격률 요약")
 
     kpis = [
-        ("총 검사 진행", f"{total_rows:,}건", ACCENT_BLUE),
-        ("최종 합격", f"{pass_count:,}건", GREEN),
-        ("최종 불합격", f"{fail_count:,}건", RED),
-        ("종합 불합격률", f"{fail_rate:.1f}%", PURPLE)
+        ("총 검사 진행 건수", f"{total_rows:,} 건", ACCENT_BLUE),
+        ("최종 합격 건수", f"{pass_count:,} 건", EMERALD),
+        ("최종 불합격 건수", f"{fail_count:,} 건", CORAL_RED),
+        ("종합 불합격률", f"{fail_rate:.1f} %", PURPLE)
     ]
     for i, (lbl, val, col) in enumerate(kpis):
-        x_pos = Inches(0.75 + i * 3.02)
-        card = s1.shapes.add_shape(1, x_pos, Inches(3.65), Inches(2.78), Inches(1.85))
+        x_pos = Inches(0.65 + i * 3.04)
+        card = s1.shapes.add_shape(1, x_pos, Inches(1.2), Inches(2.88), Inches(1.65))
         card.fill.solid()
-        card.fill.fore_color.rgb = BG_SOFT
-        card.line.color.rgb = BORDER
+        card.fill.fore_color.rgb = CARD_DARK
+        card.line.color.rgb = BORDER_DARK
 
-        bar = s1.shapes.add_shape(1, x_pos, Inches(3.65), Inches(2.78), Inches(0.08))
-        bar.fill.solid()
-        bar.fill.fore_color.rgb = col
-        bar.line.fill.background()
+        left_accent = s1.shapes.add_shape(1, x_pos, Inches(1.2), Inches(0.08), Inches(1.65))
+        left_accent.fill.solid()
+        left_accent.fill.fore_color.rgb = col
+        left_accent.line.fill.background()
 
-        ctb = s1.shapes.add_textbox(x_pos + Inches(0.22), Inches(3.9), Inches(2.35), Inches(1.4))
+        ctb = s1.shapes.add_textbox(x_pos + Inches(0.22), Inches(1.35), Inches(2.5), Inches(1.35))
         ctf = ctb.text_frame
-        p_k1 = ctf.paragraphs[0]
-        p_k1.text = lbl
-        p_k1.font.size = Pt(13)
-        p_k1.font.bold = True
-        p_k1.font.color.rgb = TEXT_MUTED
+        pk1 = ctf.paragraphs[0]
+        pk1.text = lbl
+        pk1.font.size = Pt(12.5)
+        pk1.font.bold = True
+        pk1.font.color.rgb = TEXT_GRAY
 
-        p_k2 = ctf.add_paragraph()
-        p_k2.text = val
-        p_k2.font.size = Pt(28)
-        p_k2.font.bold = True
-        p_k2.font.color.rgb = col
-        p_k2.space_before = Pt(10)
+        pk2 = ctf.add_paragraph()
+        pk2.text = val
+        pk2.font.size = Pt(27)
+        pk2.font.bold = True
+        pk2.font.color.rgb = col
+        pk2.space_before = Pt(12)
 
+    # 전체 합격률(Pass Rate) 프로그레스 바 카드
+    pr_card = s1.shapes.add_shape(1, Inches(0.65), Inches(3.1), Inches(12.03), Inches(1.75))
+    pr_card.fill.solid()
+    pr_card.fill.fore_color.rgb = CARD_DARK
+    pr_card.line.color.rgb = BORDER_DARK
+
+    pr_tb = s1.shapes.add_textbox(Inches(0.9), Inches(3.25), Inches(11.5), Inches(0.5))
+    pr_p = pr_tb.text_frame.paragraphs[0]
+    pr_p.text = f"✅ 전체 합격률 (Pass Rate): {pass_rate:.1f}%   (합격 {pass_count:,}건 / 전체 {total_rows:,}건 · 불합격 {fail_rate:.1f}%)"
+    pr_p.font.size = Pt(15)
+    pr_p.font.bold = True
+    pr_p.font.color.rgb = EMERALD
+
+    bar_bg = s1.shapes.add_shape(1, Inches(0.9), Inches(3.9), Inches(11.53), Inches(0.45))
+    bar_bg.fill.solid()
+    bar_bg.fill.fore_color.rgb = CORAL_RED
+    bar_bg.line.fill.background()
+
+    pass_w = max(0.0, min(11.53, 11.53 * (pass_rate / 100.0)))
+    if pass_w > 0:
+        bar_fg = s1.shapes.add_shape(1, Inches(0.9), Inches(3.9), Inches(pass_w), Inches(0.45))
+        bar_fg.fill.solid()
+        bar_fg.fill.fore_color.rgb = EMERALD
+        bar_fg.line.fill.background()
+        if pass_w >= 1.5:
+            fg_tf = bar_fg.text_frame
+            fg_p = fg_tf.paragraphs[0]
+            fg_p.text = f"합격 {pass_rate:.1f}%"
+            fg_p.alignment = PP_ALIGN.CENTER
+            fg_p.font.size = Pt(11)
+            fg_p.font.bold = True
+            fg_p.font.color.rgb = CANVAS_DARK
+
+    # 하단 Key Insight 벤토 카드
     top1_nm = top10_reasons.iloc[0]['불합격 항목'] if not top10_reasons.empty else "-"
     top1_cnt = int(top10_reasons.iloc[0]['발생 건수']) if not top10_reasons.empty else 0
     top1_shr = top10_reasons.iloc[0]['점유율(%)'] if not top10_reasons.empty else 0
     top_comp_nm = str(company_fails.iloc[0][company_col]) if not company_fails.empty else "-"
     top_comp_cnt = int(company_fails.iloc[0]['불합격 건수']) if not company_fails.empty else 0
 
-    sum_box = s1.shapes.add_shape(1, Inches(0.75), Inches(5.8), Inches(11.83), Inches(1.2))
-    sum_box.fill.solid()
-    sum_box.fill.fore_color.rgb = RGBColor(239, 246, 255)
-    sum_box.line.color.rgb = ACCENT_BLUE
+    ins_card = s1.shapes.add_shape(1, Inches(0.65), Inches(5.1), Inches(12.03), Inches(1.85))
+    ins_card.fill.solid()
+    ins_card.fill.fore_color.rgb = CARD_ELEVATED
+    ins_card.line.color.rgb = ACCENT_BLUE
 
-    stb = s1.shapes.add_textbox(Inches(0.95), Inches(5.92), Inches(11.4), Inches(0.95))
-    stf = stb.text_frame
-    sp1 = stf.paragraphs[0]
-    sp1.text = f"▪ 핵심 요약 (Executive Summary): 전체 {total_rows:,}건 중 불합격 {fail_count:,}건({fail_rate:.1f}%) 발생"
-    sp1.font.size = Pt(13)
-    sp1.font.bold = True
-    sp1.font.color.rgb = NAVY
+    ins_tb = s1.shapes.add_textbox(Inches(0.9), Inches(5.28), Inches(11.5), Inches(1.5))
+    itf = ins_tb.text_frame
+    itf.word_wrap = True
+    ip1 = itf.paragraphs[0]
+    ip1.text = "💡 KEY INSIGHT · 핵심 분석 요약"
+    ip1.font.size = Pt(13)
+    ip1.font.bold = True
+    ip1.font.color.rgb = AMBER
 
-    sp2 = stf.add_paragraph()
-    sp2.text = f"▪ 최다 불합격 항목은 '{top1_nm}' ({top1_cnt}건, {top1_shr}%)이며, 최다 불합격 발생 업체는 '{top_comp_nm}' ({top_comp_cnt}건)입니다."
-    sp2.font.size = Pt(12.5)
-    sp2.font.color.rgb = SLATE_DARK
-    sp2.space_before = Pt(4)
+    ip2 = itf.add_paragraph()
+    ip2.text = f"• 최다 불합격 발생 시험항목은 '{top1_nm}' ({top1_cnt}건, 불합격 내 점유율 {top1_shr}%)로 집계되었습니다."
+    ip2.font.size = Pt(13)
+    ip2.font.color.rgb = TEXT_WHITE
+    ip2.space_before = Pt(8)
 
+    ip3 = itf.add_paragraph()
+    ip3.text = f"• 불합격 건수 최다 발생 신청업체는 '{top_comp_nm}' ({top_comp_cnt}건)이며, 상위 집중 항목 대상 선제적 품질 관리가 필요합니다."
+    ip3.font.size = Pt(12.5)
+    ip3.font.color.rgb = TEXT_GRAY
+    ip3.space_before = Pt(5)
+
+    # [슬라이드 2] Defect Item Analysis (불합격 항목 점유율 + Top 10 빈도 차트)
     s2 = prs.slides.add_slide(blank_layout)
-    add_modern_header(s2, "01 | DEFECT ITEM ANALYSIS", f"[{category_title}] 불합격 항목 점유율 및 상위 빈도 순위")
+    apply_dark_canvas(s2, "02 | DEFECT ITEM ANALYSIS", f"{category_title} 불합격 항목별 점유율 및 빈도 순위")
 
-    b1 = s2.shapes.add_shape(1, Inches(0.65), Inches(1.25), Inches(5.85), Inches(5.75))
-    b1.fill.solid()
-    b1.fill.fore_color.rgb = BG_SOFT
-    b1.line.color.rgb = BORDER
-    s2.shapes.add_picture(img_pie, Inches(0.75), Inches(1.75), width=Inches(5.65))
+    c_l2 = s2.shapes.add_shape(1, Inches(0.65), Inches(1.2), Inches(5.88), Inches(5.75))
+    c_l2.fill.solid()
+    c_l2.fill.fore_color.rgb = CARD_DARK
+    c_l2.line.color.rgb = BORDER_DARK
+    s2.shapes.add_picture(img_pie, Inches(0.75), Inches(1.75), width=Inches(5.68))
 
-    b2 = s2.shapes.add_shape(1, Inches(6.8), Inches(1.25), Inches(5.88), Inches(5.75))
-    b2.fill.solid()
-    b2.fill.fore_color.rgb = BG_SOFT
-    b2.line.color.rgb = BORDER
+    c_r2 = s2.shapes.add_shape(1, Inches(6.8), Inches(1.2), Inches(5.88), Inches(5.75))
+    c_r2.fill.solid()
+    c_r2.fill.fore_color.rgb = CARD_DARK
+    c_r2.line.color.rgb = BORDER_DARK
     s2.shapes.add_picture(img_bar, Inches(6.9), Inches(1.75), width=Inches(5.68))
 
+    # [슬라이드 3] Vendor Risk Analysis (업체 비중 차트 + 상위 8개사 순위표)
     s3 = prs.slides.add_slide(blank_layout)
-    add_modern_header(s3, "02 | VENDOR RISK ANALYSIS", f"[{category_title}] 신청업체별 불합격 발생 현황")
+    apply_dark_canvas(s3, "03 | VENDOR RISK ANALYSIS", f"{category_title} 신청업체별 불합격 발생 현황")
 
-    b3 = s3.shapes.add_shape(1, Inches(0.65), Inches(1.25), Inches(6.0), Inches(5.75))
-    b3.fill.solid()
-    b3.fill.fore_color.rgb = BG_SOFT
-    b3.line.color.rgb = BORDER
+    c_l3 = s3.shapes.add_shape(1, Inches(0.65), Inches(1.2), Inches(6.0), Inches(5.75))
+    c_l3.fill.solid()
+    c_l3.fill.fore_color.rgb = CARD_DARK
+    c_l3.line.color.rgb = BORDER_DARK
     s3.shapes.add_picture(img_comp, Inches(0.75), Inches(1.75), width=Inches(5.8))
 
     top8_c = company_fails.head(8).reset_index(drop=True)
     t_rows = len(top8_c) + 1
-    tbl_s3 = s3.shapes.add_table(t_rows, 3, Inches(6.95), Inches(1.25), Inches(5.73), Inches(0.55 * t_rows)).table
+    tbl_s3 = s3.shapes.add_table(t_rows, 3, Inches(6.95), Inches(1.2), Inches(5.73), Inches(0.55 * t_rows)).table
     tbl_s3.columns[0].width = Inches(0.85)
     tbl_s3.columns[1].width = Inches(3.58)
     tbl_s3.columns[2].width = Inches(1.3)
@@ -465,12 +518,12 @@ def build_visual_pptx_cached(
     for ci, h_txt in enumerate(["순위", "신청업체명", "불합격"]):
         cell = tbl_s3.cell(0, ci)
         cell.fill.solid()
-        cell.fill.fore_color.rgb = NAVY
+        cell.fill.fore_color.rgb = CARD_ELEVATED
         p = cell.text_frame.paragraphs[0]
         p.text = h_txt
         p.font.size = Pt(12)
         p.font.bold = True
-        p.font.color.rgb = WHITE
+        p.font.color.rgb = ACCENT_BLUE if ci == 0 else TEXT_WHITE
         p.alignment = PP_ALIGN.CENTER
 
     for ri, r in top8_c.iterrows():
@@ -478,63 +531,66 @@ def build_visual_pptx_cached(
         for ci, v in enumerate(vals):
             cell = tbl_s3.cell(ri + 1, ci)
             cell.fill.solid()
-            cell.fill.fore_color.rgb = BG_SOFT if ri % 2 == 1 else WHITE
+            cell.fill.fore_color.rgb = CARD_ELEVATED if ri % 2 == 1 else CARD_DARK
             p = cell.text_frame.paragraphs[0]
             p.text = v
             p.font.size = Pt(11.5)
             p.font.bold = (ci in [0, 2])
-            p.font.color.rgb = RED if ci == 2 else SLATE_DARK
+            p.font.color.rgb = CORAL_RED if ci == 2 else (ACCENT_BLUE if ci == 0 else TEXT_WHITE)
             p.alignment = PP_ALIGN.LEFT if ci == 1 else PP_ALIGN.CENTER
 
+    # [슬라이드 4] Corrective Action Plan (핵심 불합격 Top 4 원인 및 개선 대책 2x2 카드)
     s4 = prs.slides.add_slide(blank_layout)
-    add_modern_header(s4, "03 | CORRECTIVE ACTION PLAN (CAPA)", f"[{category_title}] 핵심 불합격 항목별 공정 개선 솔루션 (Top 4)")
+    apply_dark_canvas(s4, "04 | CORRECTIVE ACTION PLAN", f"{category_title} 핵심 불합격 항목별 개선 가이드 (Top 4)")
 
+    accent_list = [ACCENT_BLUE, EMERALD, AMBER, CORAL_RED]
     top4_g = top10_reasons.head(4).reset_index(drop=True)
     for idx, r in top4_g.iterrows():
         col_i = idx % 2
         row_i = idx // 2
-        x_card = Inches(0.65 + col_i * 6.1)
-        y_card = Inches(1.25 + row_i * 2.95)
+        x_card = Inches(0.65 + col_i * 6.13)
+        y_card = Inches(1.2 + row_i * 2.98)
+        card_accent = accent_list[idx % len(accent_list)]
 
         item_nm = str(r['불합격 항목'])
         cnt = int(r['발생 건수'])
         shr = r['점유율(%)']
         g = get_guide_lookup(guide_records, item_nm)
 
-        c_bg = s4.shapes.add_shape(1, x_card, y_card, Inches(5.9), Inches(2.72))
+        c_bg = s4.shapes.add_shape(1, x_card, y_card, Inches(5.9), Inches(2.75))
         c_bg.fill.solid()
-        c_bg.fill.fore_color.rgb = BG_SOFT
-        c_bg.line.color.rgb = BORDER
+        c_bg.fill.fore_color.rgb = CARD_DARK
+        c_bg.line.color.rgb = BORDER_DARK
 
-        c_bar = s4.shapes.add_shape(1, x_card, y_card, Inches(0.08), Inches(2.72))
+        c_bar = s4.shapes.add_shape(1, x_card, y_card, Inches(0.08), Inches(2.75))
         c_bar.fill.solid()
-        c_bar.fill.fore_color.rgb = ACCENT_BLUE
+        c_bar.fill.fore_color.rgb = card_accent
         c_bar.line.fill.background()
 
-        gtb = s4.shapes.add_textbox(x_card + Inches(0.22), y_card + Inches(0.14), Inches(5.5), Inches(2.45))
+        gtb = s4.shapes.add_textbox(x_card + Inches(0.22), y_card + Inches(0.14), Inches(5.5), Inches(2.48))
         gtf = gtb.text_frame
         gtf.word_wrap = True
 
         gp1 = gtf.paragraphs[0]
-        gp1.text = f"{idx+1}위. {item_nm}  ({cnt}건 / {shr}%)"
+        gp1.text = f"{idx+1}위. {item_nm}   ({cnt}건 / {shr}%)"
         gp1.font.size = Pt(14)
         gp1.font.bold = True
-        gp1.font.color.rgb = NAVY
+        gp1.font.color.rgb = TEXT_WHITE
 
         cause_single = g['cause'].replace('\n', ' ')
         action_single = g['action'].replace('\n', ' ')
 
         gp2 = gtf.add_paragraph()
-        gp2.text = f"▪ 원인: {cause_single}"
+        gp2.text = f"▪ 주요 원인: {cause_single}"
         gp2.font.size = Pt(11)
-        gp2.font.color.rgb = SLATE_DARK
+        gp2.font.color.rgb = AMBER
         gp2.space_before = Pt(6)
 
         gp3 = gtf.add_paragraph()
-        gp3.text = f"▪ 대책: {action_single}"
+        gp3.text = f"▪ 개선 대책: {action_single}"
         gp3.font.size = Pt(11)
         gp3.font.bold = True
-        gp3.font.color.rgb = GREEN
+        gp3.font.color.rgb = EMERALD
         gp3.space_before = Pt(6)
 
     buf = BytesIO()
@@ -1079,7 +1135,6 @@ tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs([
     "🛠️ 7. 주요불합격 항목별 품질 개선 가이드"
 ])
 
-# 현재 7번 탭 가이드 레코드 스냅샷 (캐시 키용)
 guide_records_snapshot = st.session_state["guide_sheet_df"].to_dict("records")
 
 if uploaded_file is not None:
@@ -1103,7 +1158,6 @@ if uploaded_file is not None:
         )
         df_clean[company_col] = df_clean[company_col].fillna("").astype(str).str.strip().replace("", "미기재")
 
-        # 비고란 맨 앞 2글자 기준으로 지사 분류 (상해/이우/심천 외에는 모두 다이소 협력사)
         if branch_col:
             branch_prefix = df_clean[branch_col].fillna("").astype(str).str.strip().str[:2]
         else:
