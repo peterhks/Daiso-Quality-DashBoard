@@ -1,5 +1,6 @@
 import os
 import html
+import hashlib
 import streamlit as st
 import pandas as pd
 import plotly.express as px
@@ -21,7 +22,7 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
-# 7번 탭 다중행 에디터 스타일 (6줄 입력 및 4배 확장된 행 높이)
+# 7번 탭 다중행 에디터 + 관리자 보안 콘솔 다크 스타일
 st.markdown("""
 <style>
 .guide-row-card {
@@ -54,6 +55,48 @@ div[data-testid="stTextArea"] textarea {
 }
 div[data-testid="stTextArea"] textarea:focus {
     border-color: #3B82F6 !important;
+}
+.admin-bento-card {
+    background: #111827;
+    border: 1px solid #1F2937;
+    border-radius: 14px;
+    padding: 20px 22px;
+    margin-bottom: 18px;
+}
+.admin-role-pill-admin {
+    display: inline-block;
+    background: rgba(139, 92, 246, 0.18);
+    color: #C4B5FD;
+    border: 1px solid rgba(139, 92, 246, 0.45);
+    font-size: 11.5px;
+    font-weight: 700;
+    padding: 2px 10px;
+    border-radius: 999px;
+}
+.admin-role-pill-user {
+    display: inline-block;
+    background: rgba(59, 130, 246, 0.18);
+    color: #93C5FD;
+    border: 1px solid rgba(59, 130, 246, 0.45);
+    font-size: 11.5px;
+    font-weight: 700;
+    padding: 2px 10px;
+    border-radius: 999px;
+}
+.admin-user-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 11px 14px;
+    border-bottom: 1px solid #1F2937;
+    color: #F9FAFB;
+    font-size: 14px;
+}
+.admin-status-dot {
+    color: #10B981;
+    font-size: 12px;
+    font-weight: 700;
+    margin-left: 10px;
 }
 </style>
 """, unsafe_allow_html=True)
@@ -96,6 +139,113 @@ def init_supabase():
         return None
 
 supabase = init_supabase()
+
+# ==============================================================================
+# 관리자 권한 · RBAC · 감사 로그 헬퍼 (Supabase 연동 + 안전한 세션 Fallback)
+# ==============================================================================
+def hash_pw(pw_text):
+    return hashlib.sha256(str(pw_text).encode("utf-8")).hexdigest()
+
+def get_default_admin_pw():
+    try:
+        return str(st.secrets["ADMIN_PASSWORD"])
+    except Exception:
+        return "fiti1234"
+
+if "view_mode" not in st.session_state:
+    st.session_state["view_mode"] = "dashboard"
+if "admin_logged_in" not in st.session_state:
+    st.session_state["admin_logged_in"] = False
+if "current_admin_user" not in st.session_state:
+    st.session_state["current_admin_user"] = None
+if "local_users" not in st.session_state:
+    st.session_state["local_users"] = [
+        {
+            "username": "kshan@fiti.re.kr",
+            "name": "관리자",
+            "role": "Admin",
+            "password_hash": hash_pw(get_default_admin_pw()),
+            "status": "Active"
+        }
+    ]
+if "local_audit_logs" not in st.session_state:
+    st.session_state["local_audit_logs"] = [
+        {
+            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "user_label": "관리자 (kshan@fiti.re.kr)",
+            "role": "Admin",
+            "activity": "DB 연결 상태 점검",
+            "status": "성공"
+        }
+    ]
+
+def fetch_users():
+    if supabase is not None:
+        try:
+            res = supabase.table("qa_users").select("*").execute()
+            if res.data is not None and len(res.data) > 0:
+                return res.data, True
+        except Exception:
+            pass
+    return st.session_state["local_users"], False
+
+def register_user(username, name, password, role):
+    new_record = {
+        "username": username.strip(),
+        "name": name.strip(),
+        "role": role,
+        "password_hash": hash_pw(password),
+        "status": "Active"
+    }
+    if supabase is not None:
+        try:
+            supabase.table("qa_users").insert(new_record).execute()
+            return True, "Supabase DB에 담당자가 등록되었습니다."
+        except Exception:
+            pass
+    st.session_state["local_users"].append(new_record)
+    return True, "담당자가 등록되었습니다. (세션 저장)"
+
+def remove_user(username):
+    if username == "kshan@fiti.re.kr":
+        return False, "기본 관리자(kshan@fiti.re.kr) 계정은 삭제할 수 없습니다."
+    if supabase is not None:
+        try:
+            supabase.table("qa_users").delete().eq("username", username).execute()
+            return True, "Supabase DB에서 담당자가 삭제되었습니다."
+        except Exception:
+            pass
+    st.session_state["local_users"] = [
+        u for u in st.session_state["local_users"] if u["username"] != username
+    ]
+    return True, "담당자가 삭제되었습니다."
+
+def add_audit_log(user_label, role, activity, status="성공"):
+    entry = {
+        "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "user_label": user_label,
+        "role": role,
+        "activity": activity,
+        "status": status
+    }
+    if supabase is not None:
+        try:
+            supabase.table("qa_audit_logs").insert(entry).execute()
+            return
+        except Exception:
+            pass
+    st.session_state["local_audit_logs"].insert(0, entry)
+    st.session_state["local_audit_logs"] = st.session_state["local_audit_logs"][:50]
+
+def fetch_audit_logs():
+    if supabase is not None:
+        try:
+            res = supabase.table("qa_audit_logs").select("*").order("timestamp", desc=True).limit(30).execute()
+            if res.data is not None:
+                return res.data, True
+        except Exception:
+            pass
+    return st.session_state["local_audit_logs"], False
 
 # 대용량 엑셀 캐싱 로더
 @st.cache_data(show_spinner="엑셀 데이터를 불러오는 중입니다...")
@@ -219,7 +369,6 @@ def create_dark_chart_images(fail_summary_pie, top10_reasons, comp_pie_df, compa
     text_main = '#F9FAFB'
     text_sub = '#9CA3AF'
 
-    # 1) 불합격 항목 점유율 다크 도넛 차트
     fig1, ax1 = plt.subplots(figsize=(6.0, 4.2), dpi=180)
     fig1.patch.set_facecolor(card_bg)
     ax1.set_facecolor(card_bg)
@@ -250,7 +399,6 @@ def create_dark_chart_images(fail_summary_pie, top10_reasons, comp_pie_df, compa
     plt.close(fig1)
     buf1.seek(0)
 
-    # 2) Top 10 불합격 빈도 다크 가로 막대 차트
     fig2, ax2 = plt.subplots(figsize=(6.3, 4.2), dpi=180)
     fig2.patch.set_facecolor(card_bg)
     ax2.set_facecolor(card_bg)
@@ -282,7 +430,6 @@ def create_dark_chart_images(fail_summary_pie, top10_reasons, comp_pie_df, compa
     plt.close(fig2)
     buf2.seek(0)
 
-    # 3) 신청업체별 불합격 현황 다크 도넛 차트
     fig3, ax3 = plt.subplots(figsize=(6.0, 4.2), dpi=180)
     fig3.patch.set_facecolor(card_bg)
     ax3.set_facecolor(card_bg)
@@ -331,7 +478,6 @@ def build_visual_pptx_cached(
     today_str = datetime.now().strftime("%Y.%m.%d")
     pass_rate = (pass_count / total_rows * 100) if total_rows > 0 else 0
 
-    # 다크 모드 벤토 그리드 컬러 팔레트
     CANVAS_DARK = RGBColor(11, 15, 25)
     CARD_DARK = RGBColor(17, 24, 39)
     CARD_ELEVATED = RGBColor(31, 41, 55)
@@ -379,7 +525,6 @@ def build_visual_pptx_cached(
         p_r.font.size = Pt(10)
         p_r.font.color.rgb = TEXT_GRAY
 
-    # [슬라이드 1] Executive Summary (KPI 4종 + 전체 합격률 바 + Key Insight)
     s1 = prs.slides.add_slide(blank_layout)
     apply_dark_canvas(s1, "01 | EXECUTIVE SUMMARY", f"{category_title} 품질(QA) 핵심 지표 및 합격률 요약")
 
@@ -416,7 +561,6 @@ def build_visual_pptx_cached(
         pk2.font.color.rgb = col
         pk2.space_before = Pt(12)
 
-    # 전체 합격률(Pass Rate) 프로그레스 바 카드
     pr_card = s1.shapes.add_shape(1, Inches(0.65), Inches(3.1), Inches(12.03), Inches(1.75))
     pr_card.fill.solid()
     pr_card.fill.fore_color.rgb = CARD_DARK
@@ -449,7 +593,6 @@ def build_visual_pptx_cached(
             fg_p.font.bold = True
             fg_p.font.color.rgb = CANVAS_DARK
 
-    # 하단 Key Insight 벤토 카드
     top1_nm = top10_reasons.iloc[0]['불합격 항목'] if not top10_reasons.empty else "-"
     top1_cnt = int(top10_reasons.iloc[0]['발생 건수']) if not top10_reasons.empty else 0
     top1_shr = top10_reasons.iloc[0]['점유율(%)'] if not top10_reasons.empty else 0
@@ -482,7 +625,6 @@ def build_visual_pptx_cached(
     ip3.font.color.rgb = TEXT_GRAY
     ip3.space_before = Pt(5)
 
-    # [슬라이드 2] Defect Item Analysis (불합격 항목 점유율 + Top 10 빈도 차트)
     s2 = prs.slides.add_slide(blank_layout)
     apply_dark_canvas(s2, "02 | DEFECT ITEM ANALYSIS", f"{category_title} 불합격 항목별 점유율 및 빈도 순위")
 
@@ -498,7 +640,6 @@ def build_visual_pptx_cached(
     c_r2.line.color.rgb = BORDER_DARK
     s2.shapes.add_picture(img_bar, Inches(6.9), Inches(1.75), width=Inches(5.68))
 
-    # [슬라이드 3] Vendor Risk Analysis (업체 비중 차트 + 상위 8개사 순위표)
     s3 = prs.slides.add_slide(blank_layout)
     apply_dark_canvas(s3, "03 | VENDOR RISK ANALYSIS", f"{category_title} 신청업체별 불합격 발생 현황")
 
@@ -537,9 +678,8 @@ def build_visual_pptx_cached(
             p.font.size = Pt(11.5)
             p.font.bold = (ci in [0, 2])
             p.font.color.rgb = CORAL_RED if ci == 2 else (ACCENT_BLUE if ci == 0 else TEXT_WHITE)
-            p.alignment = PP_ALIGN.LEFT if ci == 1 else PP_ALIGN.CENTER
+            p.alignment = PP_ALIGN.CENTER
 
-    # [슬라이드 4] Corrective Action Plan (핵심 불합격 Top 4 원인 및 개선 대책 2x2 카드)
     s4 = prs.slides.add_slide(blank_layout)
     apply_dark_canvas(s4, "04 | CORRECTIVE ACTION PLAN", f"{category_title} 핵심 불합격 항목별 개선 가이드 (Top 4)")
 
@@ -820,6 +960,173 @@ def build_vendor_custom_report(category_title, vendor_name, df_vendor_all, df_ve
     return html_doc.encode("utf-8")
 
 # ==============================================================================
+# 관리자 보안 콘솔 렌더링 함수 (신규 추가)
+# ==============================================================================
+def render_admin_console():
+    now_str = datetime.now().strftime("%Y.%m.%d %H:%M")
+    st.markdown(f"""
+<div style="display:flex; justify-content:space-between; align-items:center; background:#111827; border:1px solid #1F2937; border-left:5px solid #3B82F6; border-radius:12px; padding:16px 22px; margin-bottom:22px;">
+<div>
+<div style="font-size:12px; font-weight:800; color:#60A5FA; letter-spacing:0.8px;">FITI QA DASHBOARD · SECURITY CONTROL PANEL</div>
+<div style="font-size:22px; font-weight:900; color:#F9FAFB; margin-top:2px;">🛡️ 관리자 권한 및 보안 설정 콘솔</div>
+</div>
+<div style="text-align:right; font-size:12.5px; color:#9CA3AF;">
+<span style="background:rgba(16,185,129,0.15); color:#34D399; padding:4px 10px; border-radius:999px; font-weight:700; margin-right:10px;">● System Active</span>
+<span>{now_str}</span>
+</div>
+</div>
+""", unsafe_allow_html=True)
+
+    # 로그인 게이트
+    if not st.session_state["admin_logged_in"]:
+        _, col_login, _ = st.columns([1.2, 1.6, 1.2])
+        with col_login:
+            st.markdown(
+                '<div class="admin-bento-card">'
+                '<div style="font-size:18px; font-weight:800; color:#F9FAFB; margin-bottom:6px;">🔐 관리자 인증</div>'
+                '<div style="font-size:13px; color:#9CA3AF; margin-bottom:14px;">보안 콘솔 및 담당자 관리를 위해 관리자 계정으로 로그인해 주세요.</div>'
+                '</div>',
+                unsafe_allow_html=True
+            )
+            with st.form("admin_login_form"):
+                login_id = st.text_input("관리자 ID (이메일)", value="kshan@fiti.re.kr")
+                login_pw = st.text_input("비밀번호", type="password", placeholder="비밀번호 입력 (초기값: fiti1234)")
+                submitted = st.form_submit_button("🔓 관리자 로그인", type="primary", use_container_width=True)
+                if submitted:
+                    users_list, _ = fetch_users()
+                    pw_hashed = hash_pw(login_pw)
+                    matched = next(
+                        (u for u in users_list if u.get("username") == login_id.strip() and u.get("role") == "Admin" and u.get("password_hash") == pw_hashed),
+                        None
+                    )
+                    if matched or (login_id.strip() == "kshan@fiti.re.kr" and login_pw == get_default_admin_pw()):
+                        st.session_state["admin_logged_in"] = True
+                        u_name = matched["name"] if matched else "관리자"
+                        st.session_state["current_admin_user"] = f"{u_name} ({login_id.strip()})"
+                        add_audit_log(st.session_state["current_admin_user"], "Admin", "시스템 로그인", "성공")
+                        st.rerun()
+                    else:
+                        add_audit_log(f"미인증 ({login_id.strip()})", "Unknown", "관리자 로그인 시도", "실패")
+                        st.error("아이디 또는 비밀번호가 일치하지 않습니다.")
+        return
+
+    # 인증 완료 시 벤토 그리드 콘솔 렌더링
+    users_list, db_users_ok = fetch_users()
+    logs_list, db_logs_ok = fetch_audit_logs()
+
+    if not db_users_ok or not db_logs_ok:
+        st.info("ℹ️ 현재 세션 메모리 모드로 동작 중입니다. Supabase에 `qa_users`, `qa_audit_logs` 테이블을 생성하면 자동으로 DB 영구 저장 모드로 전환됩니다.")
+
+    col_left, col_right = st.columns([1.45, 1.0])
+
+    # [좌측 카드] RBAC 등록된 담당자 목록 (관리자 / 사용자 2단계)
+    with col_left:
+        st.markdown('<div class="admin-bento-card">', unsafe_allow_html=True)
+        h_l1, h_l2 = st.columns([2.2, 1.0])
+        with h_l1:
+            st.markdown("#### 👥 Role-Based Access Control (RBAC)")
+            st.caption("등록된 담당자 목록")
+        with h_l2:
+            st.markdown(f"<div style='text-align:right; color:#9CA3AF; font-size:13px; margin-top:10px;'><strong>{len(users_list)}</strong> Active Staff</div>", unsafe_allow_html=True)
+
+        search_q = st.text_input("담당자 검색", placeholder="🔍 이름 또는 ID로 검색...", label_visibility="collapsed", key="admin_user_search")
+        filtered_users = [
+            u for u in users_list
+            if not search_q.strip() or search_q.strip().lower() in str(u.get("name", "")).lower() or search_q.strip().lower() in str(u.get("username", "")).lower()
+        ]
+
+        admins = [u for u in filtered_users if u.get("role") == "Admin"]
+        normal_users = [u for u in filtered_users if u.get("role") != "Admin"]
+
+        st.markdown("<div style='margin-top:12px; margin-bottom:6px;'><span class='admin-role-pill-admin'>[관리자 / Admin]</span></div>", unsafe_allow_html=True)
+        if admins:
+            for u in admins:
+                st.markdown(
+                    f"<div class='admin-user-row'>"
+                    f"<div><strong>{esc(u.get('name', ''))}</strong> <span style='color:#9CA3AF;'>({esc(u.get('username', ''))})</span></div>"
+                    f"<div><span class='admin-role-pill-admin'>Admin</span><span class='admin-status-dot'>● Active</span></div>"
+                    f"</div>",
+                    unsafe_allow_html=True
+                )
+        else:
+            st.markdown("<div style='padding:10px 14px; color:#6B7280; font-size:13px;'>검색된 관리자가 없습니다.</div>", unsafe_allow_html=True)
+
+        st.markdown("<div style='margin-top:18px; margin-bottom:6px;'><span class='admin-role-pill-user'>[사용자 / User]</span></div>", unsafe_allow_html=True)
+        if normal_users:
+            for u in normal_users:
+                st.markdown(
+                    f"<div class='admin-user-row'>"
+                    f"<div><strong>{esc(u.get('name', ''))}</strong> <span style='color:#9CA3AF;'>({esc(u.get('username', ''))})</span></div>"
+                    f"<div><span class='admin-role-pill-user'>User</span><span class='admin-status-dot'>● Active</span></div>"
+                    f"</div>",
+                    unsafe_allow_html=True
+                )
+        else:
+            st.markdown("<div style='padding:12px 14px; background:#1F2937; border-radius:8px; color:#9CA3AF; font-size:13px;'>등록된 사용자가 없습니다.</div>", unsafe_allow_html=True)
+
+        st.markdown('</div>', unsafe_allow_html=True)
+
+    # [우측 카드] 담당자 추가 및 삭제
+    with col_right:
+        st.markdown('<div class="admin-bento-card">', unsafe_allow_html=True)
+        st.markdown("#### ➕ Add New User")
+        st.caption("담당자 추가")
+        with st.form("add_user_form", clear_on_submit=True):
+            new_id = st.text_input("ID (Username)", placeholder="예: gdhong@fiti.re.kr")
+            new_name = st.text_input("이름 (Full Name)", placeholder="홍길동")
+            new_pw = st.text_input("비밀번호 입력 (Password)", type="password", placeholder="초기 비밀번호")
+            new_role_label = st.selectbox("권한 설정", ["사용자 (User)", "관리자 (Admin)"])
+            reg_clicked = st.form_submit_button("➕ 담당자 등록 (Register User)", type="primary", use_container_width=True)
+            if reg_clicked:
+                if not new_id.strip() or not new_name.strip() or not new_pw.strip():
+                    st.warning("ID, 이름, 비밀번호를 모두 입력해 주세요.")
+                elif any(u.get("username") == new_id.strip() for u in users_list):
+                    st.warning("이미 등록된 ID입니다.")
+                else:
+                    role_val = "Admin" if "Admin" in new_role_label else "User"
+                    ok, msg = register_user(new_id, new_name, new_pw, role_val)
+                    if ok:
+                        add_audit_log(st.session_state["current_admin_user"], "Admin", f"담당자 등록 ({new_name.strip()} / {role_val})", "성공")
+                        st.success(msg)
+                        st.rerun()
+
+        st.divider()
+        st.caption("선택한 담당자 삭제 (Delete Selected User)")
+        deletable = [u["username"] for u in users_list if u.get("username") != "kshan@fiti.re.kr"]
+        if deletable:
+            del_target = st.selectbox("삭제할 담당자 선택", deletable, label_visibility="collapsed", key="del_user_sel")
+            if st.button("🗑️ 선택한 담당자 삭제", use_container_width=True, key="btn_del_user"):
+                ok, msg = remove_user(del_target)
+                if ok:
+                    add_audit_log(st.session_state["current_admin_user"], "Admin", f"담당자 삭제 ({del_target})", "성공")
+                    st.success(msg)
+                    st.rerun()
+                else:
+                    st.error(msg)
+        else:
+            st.markdown("<div style='color:#6B7280; font-size:13px;'>삭제 가능한 추가 계정이 없습니다.</div>", unsafe_allow_html=True)
+        st.markdown('</div>', unsafe_allow_html=True)
+
+    # [하단 카드] 로그인 및 작업 감사 로그
+    st.markdown('<div class="admin-bento-card">', unsafe_allow_html=True)
+    st.markdown("#### 📋 Login & Activity Audit Log")
+    st.caption("로그인 및 주요 보안 작업 기록 로그")
+    if logs_list:
+        log_df = pd.DataFrame(logs_list)[["timestamp", "user_label", "role", "activity", "status"]].rename(
+            columns={
+                "timestamp": "일시 (Timestamp)",
+                "user_label": "사용자 (User)",
+                "role": "권한 (Role)",
+                "activity": "작업 내용 (Activity)",
+                "status": "상태 (Status)"
+            }
+        )
+        st.dataframe(log_df, use_container_width=True, hide_index=True, height=280)
+    else:
+        st.info("기록된 감사 로그가 없습니다.")
+    st.markdown('</div>', unsafe_allow_html=True)
+
+# ==============================================================================
 # 공통 대시보드 렌더링 함수 (1~5번 카테고리 탭 공용)
 # ==============================================================================
 def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix, category_title, guide_records):
@@ -944,7 +1251,7 @@ def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix
 </div>
 """, unsafe_allow_html=True)
 
-    # --- 전체 합격률(Pass Rate) 현황 바 (불합격 항목별 점유율 위) ---
+    # --- 전체 합격률(Pass Rate) 현황 바 ---
     pass_bar_text = f"합격 {pass_rate:.1f}%" if pass_rate >= 12 else ""
     st.markdown(f"""
 <div style="background: #1F2937; border: 1px solid #374151; border-radius: 12px; padding: 20px 24px; margin-bottom: 36px;">
@@ -1111,7 +1418,7 @@ def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix
         )
         st.markdown(card_html, unsafe_allow_html=True)
 
-# 3. 사이드바
+# 3. 사이드바 (기존 업로드 + Supabase 상태 유지 + 하단 관리자 권한 버튼 추가)
 with st.sidebar:
     st.title("⚙️ 데이터 업로드")
     uploaded_file = st.file_uploader("검사 결과 엑셀 (.xlsx, .xls)", type=["xlsx", "xls"])
@@ -1121,7 +1428,35 @@ with st.sidebar:
     else:
         st.success("🟢 Supabase 연동 완료")
 
-# 4. 메인 타이틀
+    st.divider()
+    if st.session_state["view_mode"] == "dashboard":
+        if st.button("🛡️ 관리자 권한", use_container_width=True, key="btn_open_admin"):
+            st.session_state["view_mode"] = "admin"
+            st.rerun()
+    else:
+        if st.button("📊 대시보드로 돌아가기", type="primary", use_container_width=True, key="btn_back_dashboard"):
+            st.session_state["view_mode"] = "dashboard"
+            st.rerun()
+
+    if st.session_state["admin_logged_in"]:
+        st.markdown(
+            f"<div style='background:#1F2937; border:1px solid #374151; border-radius:8px; padding:10px 12px; margin-top:10px; font-size:12.5px; color:#E5E7EB;'>"
+            f"👤 <strong>접속 계정:</strong><br><span style='color:#93C5FD;'>{esc(st.session_state['current_admin_user'])}</span>"
+            f"</div>",
+            unsafe_allow_html=True
+        )
+        if st.button("🔒 시스템 잠금 (로그아웃)", use_container_width=True, key="btn_admin_logout"):
+            add_audit_log(st.session_state["current_admin_user"], "Admin", "시스템 잠금(로그아웃)", "성공")
+            st.session_state["admin_logged_in"] = False
+            st.session_state["current_admin_user"] = None
+            st.session_state["view_mode"] = "dashboard"
+            st.rerun()
+
+# 4. 메인 화면 분기 (관리자 보안 콘솔 vs 기존 다이소 품질 관리 대시보드)
+if st.session_state["view_mode"] == "admin":
+    render_admin_console()
+    st.stop()
+
 st.title("📦 다이소 협력사 품질(QA) 통합 대시보드")
 st.markdown("<br>", unsafe_allow_html=True)
 
