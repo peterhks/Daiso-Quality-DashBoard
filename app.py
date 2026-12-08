@@ -149,10 +149,17 @@ def init_supabase():
 
 supabase = init_supabase()
 
-# 로그인 배너 이미지 로더 (다이소.jpg 자동 탐색)
+# 로그인 배너 이미지 로더 (다이소 로그인 화면.png 우선 탐색)
 @st.cache_data(show_spinner=False)
-def get_login_banner_b64():
-    candidates = ["다이소.jpg", "daiso.jpg", "다이소.png", "daiso.png", "assets/다이소.jpg", "assets/daiso.jpg"]
+def get_login_banner_b64(filename="다이소 로그인 화면.png"):
+    candidates = [
+        filename,
+        "다이소 로그인 화면.png",
+        "다이소.png",
+        "다이소.jpg",
+        "daiso.png",
+        "daiso.jpg"
+    ]
     for path in candidates:
         if os.path.exists(path):
             with open(path, "rb") as f:
@@ -162,7 +169,7 @@ def get_login_banner_b64():
     return None
 
 # ==============================================================================
-# 관리자 권한 · RBAC · 비밀번호 수정 · 감사 로그 헬퍼
+# 통합 로그인 · 관리자 권한(RBAC) · 비밀번호 수정 · 감사 로그 헬퍼
 # ==============================================================================
 def hash_pw(pw_text):
     return hashlib.sha256(str(pw_text).encode("utf-8")).hexdigest()
@@ -173,12 +180,14 @@ def get_default_admin_pw():
     except Exception:
         return "fiti1234"
 
+if "authenticated" not in st.session_state:
+    st.session_state["authenticated"] = False
+if "current_user_label" not in st.session_state:
+    st.session_state["current_user_label"] = None
+if "current_user_role" not in st.session_state:
+    st.session_state["current_user_role"] = None
 if "view_mode" not in st.session_state:
     st.session_state["view_mode"] = "dashboard"
-if "admin_logged_in" not in st.session_state:
-    st.session_state["admin_logged_in"] = False
-if "current_admin_user" not in st.session_state:
-    st.session_state["current_admin_user"] = None
 if "local_users" not in st.session_state:
     st.session_state["local_users"] = [
         {
@@ -281,6 +290,91 @@ def fetch_audit_logs():
         except Exception:
             pass
     return st.session_state["local_audit_logs"], False
+
+# ==============================================================================
+# 첫 화면 통합 로그인 게이트 (사이트 접속 시 가장 먼저 표시)
+# ==============================================================================
+def render_login_gate():
+    now_str = datetime.now().strftime("%Y.%m.%d %H:%M")
+    st.markdown("<div style='height:24px;'></div>", unsafe_allow_html=True)
+    _, col_img, col_login, _ = st.columns([0.2, 1.25, 1.05, 0.2], gap="large")
+
+    with col_img:
+        banner_src = get_login_banner_b64("다이소 로그인 화면.png")
+        if banner_src:
+            st.markdown(f"""
+<div class="login-brand-wrap">
+    <img src="{banner_src}" style="width:100%; height:auto; display:block;" alt="ASUNG DAISO" />
+    <div class="login-brand-footer">
+        <div>
+            <div style="font-size:11px; font-weight:800; color:#F87171; letter-spacing:0.8px;">ASUNG DAISO × FITI</div>
+            <div style="font-size:14px; font-weight:800; color:#F9FAFB;">협력사 품질(QA) 통합 관리 시스템</div>
+        </div>
+        <span style="background:rgba(16,185,129,0.18); color:#34D399; padding:4px 10px; border-radius:999px; font-size:11.5px; font-weight:700;">● Secure Access</span>
+    </div>
+</div>
+""", unsafe_allow_html=True)
+        else:
+            st.markdown("""
+<div style="background:linear-gradient(135deg, #1E293B, #0F172A); border:1px solid #374151; border-top:4px solid #E60012; border-radius:16px; padding:48px 32px; text-align:center;">
+    <div style="font-size:13px; font-weight:800; color:#F87171; letter-spacing:1.2px;">ASUNG DAISO × FITI TESTING & RESEARCH INSTITUTE</div>
+    <div style="font-size:28px; font-weight:900; color:#F9FAFB; margin:12px 0;">📦 다이소 품질 관리 시스템</div>
+    <div style="font-size:13.5px; color:#9CA3AF; line-height:1.6;">저장소 루트 폴더에 <code>다이소 로그인 화면.png</code> 이미지를 추가하면<br>이 영역에 브랜드 비주얼이 자동으로 표시됩니다.</div>
+</div>
+""", unsafe_allow_html=True)
+
+    with col_login:
+        st.markdown("<div style='height:12px;'></div>", unsafe_allow_html=True)
+        with st.container(border=True):
+            st.markdown("""
+<div style="margin-bottom:14px;">
+    <span style="background:rgba(230,0,18,0.16); color:#FCA5A5; border:1px solid rgba(230,0,18,0.4); font-size:11px; font-weight:800; padding:3px 10px; border-radius:999px;">QA PORTAL LOGIN</span>
+    <div style="font-size:24px; font-weight:900; color:#F9FAFB; margin-top:10px;">🔐 시스템 로그인</div>
+    <div style="font-size:13px; color:#9CA3AF; margin-top:4px;">관리자 또는 등록된 담당자 계정으로 로그인해 주세요.</div>
+</div>
+""", unsafe_allow_html=True)
+
+            with st.form("main_login_form"):
+                login_id = st.text_input("아이디 (이메일)", value="kshan@fiti.re.kr", placeholder="이메일 주소 입력")
+                login_pw = st.text_input("비밀번호", type="password", placeholder="비밀번호 입력")
+                st.markdown("<div style='height:6px;'></div>", unsafe_allow_html=True)
+                submitted = st.form_submit_button("🔓 대시보드 접속하기", type="primary", use_container_width=True)
+                if submitted:
+                    users_list, _ = fetch_users()
+                    pw_hashed = hash_pw(login_pw)
+                    matched = next(
+                        (u for u in users_list if u.get("username") == login_id.strip() and u.get("password_hash") == pw_hashed),
+                        None
+                    )
+                    is_fallback_admin = (
+                        login_id.strip() == "kshan@fiti.re.kr"
+                        and login_pw == get_default_admin_pw()
+                        and not any(u.get("username") == "kshan@fiti.re.kr" for u in users_list)
+                    )
+                    if matched or is_fallback_admin:
+                        u_name = matched["name"] if matched else "관리자"
+                        u_role = matched["role"] if matched else "Admin"
+                        st.session_state["authenticated"] = True
+                        st.session_state["current_user_label"] = f"{u_name} ({login_id.strip()})"
+                        st.session_state["current_user_role"] = u_role
+                        st.session_state["view_mode"] = "dashboard"
+                        add_audit_log(st.session_state["current_user_label"], u_role, "시스템 로그인", "성공")
+                        st.rerun()
+                    else:
+                        add_audit_log(f"미인증 ({login_id.strip()})", "Unknown", "로그인 시도", "실패")
+                        st.error("아이디 또는 비밀번호가 일치하지 않습니다.")
+
+            st.markdown(f"""
+<div style="margin-top:14px; padding-top:12px; border-top:1px solid #1F2937; display:flex; justify-content:space-between; font-size:11.5px; color:#6B7280;">
+    <span>SHA-256 Encrypted</span>
+    <span>{now_str}</span>
+</div>
+""", unsafe_allow_html=True)
+
+# 미인증 상태면 첫 화면으로 통합 로그인 게이트만 표시하고 중단
+if not st.session_state["authenticated"]:
+    render_login_gate()
+    st.stop()
 
 # 대용량 엑셀 캐싱 로더
 @st.cache_data(show_spinner="엑셀 데이터를 불러오는 중입니다...")
@@ -995,82 +1089,15 @@ def build_vendor_custom_report(category_title, vendor_name, df_vendor_all, df_ve
     return html_doc.encode("utf-8")
 
 # ==============================================================================
-# 관리자 보안 콘솔 렌더링 함수 (브랜드 2단 로그인 + 비밀번호 수정 포함)
+# 관리자 보안 콘솔 렌더링 함수 (Admin 전용)
 # ==============================================================================
 def render_admin_console():
     now_str = datetime.now().strftime("%Y.%m.%d %H:%M")
 
-    # 1) 로그인 전: 아성 다이소 x FITI 브랜드 2단 스플릿 로그인 화면
-    if not st.session_state["admin_logged_in"]:
-        st.markdown("<div style='height:18px;'></div>", unsafe_allow_html=True)
-        _, col_img, col_login, _ = st.columns([0.2, 1.25, 1.05, 0.2], gap="large")
-
-        with col_img:
-            banner_src = get_login_banner_b64()
-            if banner_src:
-                st.markdown(f"""
-<div class="login-brand-wrap">
-    <img src="{banner_src}" style="width:100%; height:auto; display:block;" alt="ASUNG DAISO" />
-    <div class="login-brand-footer">
-        <div>
-            <div style="font-size:11px; font-weight:800; color:#F87171; letter-spacing:0.8px;">ASUNG DAISO × FITI</div>
-            <div style="font-size:14px; font-weight:800; color:#F9FAFB;">협력사 품질(QA) 통합 보안 포털</div>
-        </div>
-        <span style="background:rgba(16,185,129,0.18); color:#34D399; padding:4px 10px; border-radius:999px; font-size:11.5px; font-weight:700;">● Secure Access</span>
-    </div>
-</div>
-""", unsafe_allow_html=True)
-            else:
-                st.markdown("""
-<div style="background:linear-gradient(135deg, #1E293B, #0F172A); border:1px solid #374151; border-top:4px solid #E60012; border-radius:16px; padding:48px 32px; text-align:center;">
-    <div style="font-size:13px; font-weight:800; color:#F87171; letter-spacing:1.2px;">ASUNG DAISO × FITI TESTING & RESEARCH INSTITUTE</div>
-    <div style="font-size:28px; font-weight:900; color:#F9FAFB; margin:12px 0;">📦 다이소 품질 관리 시스템</div>
-    <div style="font-size:13.5px; color:#9CA3AF; line-height:1.6;">저장소 루트 폴더에 <code>다이소.jpg</code> 이미지를 추가하면<br>이 영역에 브랜드 비주얼이 자동으로 표시됩니다.</div>
-</div>
-""", unsafe_allow_html=True)
-
-        with col_login:
-            st.markdown("<div style='height:12px;'></div>", unsafe_allow_html=True)
-            with st.container(border=True):
-                st.markdown("""
-<div style="margin-bottom:14px;">
-    <span style="background:rgba(230,0,18,0.16); color:#FCA5A5; border:1px solid rgba(230,0,18,0.4); font-size:11px; font-weight:800; padding:3px 10px; border-radius:999px;">ADMIN SECURITY GATE</span>
-    <div style="font-size:24px; font-weight:900; color:#F9FAFB; margin-top:10px;">🔐 관리자 보안 로그인</div>
-    <div style="font-size:13px; color:#9CA3AF; margin-top:4px;">담당자 권한 관리 및 감사 로그 열람을 위해 인증해 주세요.</div>
-</div>
-""", unsafe_allow_html=True)
-
-                with st.form("admin_login_form"):
-                    login_id = st.text_input("관리자 ID (이메일)", value="kshan@fiti.re.kr", placeholder="이메일 주소 입력")
-                    login_pw = st.text_input("비밀번호", type="password", placeholder="비밀번호 입력 (초기값: fiti1234)")
-                    st.markdown("<div style='height:6px;'></div>", unsafe_allow_html=True)
-                    submitted = st.form_submit_button("🔓 보안 콘솔 접속하기", type="primary", use_container_width=True)
-                    if submitted:
-                        users_list, _ = fetch_users()
-                        pw_hashed = hash_pw(login_pw)
-                        matched = next(
-                            (u for u in users_list if u.get("username") == login_id.strip() and u.get("role") == "Admin" and u.get("password_hash") == pw_hashed),
-                            None
-                        )
-                        if matched or (login_id.strip() == "kshan@fiti.re.kr" and login_pw == get_default_admin_pw() and not any(u.get("username") == "kshan@fiti.re.kr" for u in users_list)):
-                            st.session_state["admin_logged_in"] = True
-                            u_name = matched["name"] if matched else "관리자"
-                            st.session_state["current_admin_user"] = f"{u_name} ({login_id.strip()})"
-                            add_audit_log(st.session_state["current_admin_user"], "Admin", "시스템 로그인", "성공")
-                            st.rerun()
-                        else:
-                            add_audit_log(f"미인증 ({login_id.strip()})", "Unknown", "관리자 로그인 시도", "실패")
-                            st.error("아이디 또는 비밀번호가 일치하지 않습니다.")
-
-                st.markdown(f"""
-<div style="margin-top:14px; padding-top:12px; border-top:1px solid #1F2937; display:flex; justify-content:space-between; font-size:11.5px; color:#6B7280;">
-    <span>SHA-256 Encrypted</span>
-    <span>{now_str}</span>
-</div>
-""", unsafe_allow_html=True)
+    if st.session_state.get("current_user_role") != "Admin":
+        st.error("관리자(Admin) 권한이 필요한 페이지입니다.")
         return
 
-    # 2) 로그인 후: 엔터프라이즈 관리자 보안 콘솔
     st.markdown(f"""
 <div style="display:flex; justify-content:space-between; align-items:center; background:#111827; border:1px solid #1F2937; border-left:5px solid #3B82F6; border-radius:12px; padding:16px 22px; margin-bottom:22px;">
 <div>
@@ -1160,7 +1187,7 @@ def render_admin_console():
                             role_val = "Admin" if "Admin" in new_role_label else "User"
                             ok, msg = register_user(new_id, new_name, new_pw, role_val)
                             if ok:
-                                add_audit_log(st.session_state["current_admin_user"], "Admin", f"담당자 등록 ({new_name.strip()} / {role_val})", "성공")
+                                add_audit_log(st.session_state["current_user_label"], "Admin", f"담당자 등록 ({new_name.strip()} / {role_val})", "성공")
                                 st.success(msg)
                                 st.rerun()
 
@@ -1181,7 +1208,7 @@ def render_admin_console():
                                 target_username = selected_label.split("(")[-1].rstrip(")")
                                 ok, msg = update_user_password(target_username, pw_new1)
                                 if ok:
-                                    add_audit_log(st.session_state["current_admin_user"], "Admin", f"비밀번호 변경 ({target_username})", "성공")
+                                    add_audit_log(st.session_state["current_user_label"], "Admin", f"비밀번호 변경 ({target_username})", "성공")
                                     st.success(msg)
                                     st.rerun()
                                 else:
@@ -1196,7 +1223,7 @@ def render_admin_console():
                     if st.button("🗑️ 선택한 담당자 삭제", use_container_width=True, key="btn_del_user"):
                         ok, msg = remove_user(del_target)
                         if ok:
-                            add_audit_log(st.session_state["current_admin_user"], "Admin", f"담당자 삭제 ({del_target})", "성공")
+                            add_audit_log(st.session_state["current_user_label"], "Admin", f"담당자 삭제 ({del_target})", "성공")
                             st.success(msg)
                             st.rerun()
                         else:
@@ -1514,7 +1541,7 @@ def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix
         )
         st.markdown(card_html, unsafe_allow_html=True)
 
-# 3. 사이드바 (기존 업로드 + Supabase 상태 유지 + 하단 관리자 권한 버튼)
+# 3. 사이드바 (기존 업로드 + Supabase 상태 유지 + 권한별 관리자 버튼 & 로그아웃)
 with st.sidebar:
     st.title("⚙️ 데이터 업로드")
     uploaded_file = st.file_uploader("검사 결과 엑셀 (.xlsx, .xls)", type=["xlsx", "xls"])
@@ -1525,28 +1552,36 @@ with st.sidebar:
         st.success("🟢 Supabase 연동 완료")
 
     st.divider()
-    if st.session_state["view_mode"] == "dashboard":
-        if st.button("🛡️ 관리자 권한", use_container_width=True, key="btn_open_admin"):
-            st.session_state["view_mode"] = "admin"
-            st.rerun()
-    else:
-        if st.button("📊 대시보드로 돌아가기", type="primary", use_container_width=True, key="btn_back_dashboard"):
-            st.session_state["view_mode"] = "dashboard"
-            st.rerun()
+    role_badge = "Admin" if st.session_state["current_user_role"] == "Admin" else "User"
+    st.markdown(
+        f"<div style='background:#1F2937; border:1px solid #374151; border-radius:8px; padding:10px 12px; margin-bottom:10px; font-size:12.5px; color:#E5E7EB;'>"
+        f"👤 <strong>접속 계정 ({role_badge}):</strong><br><span style='color:#93C5FD;'>{esc(st.session_state['current_user_label'])}</span>"
+        f"</div>",
+        unsafe_allow_html=True
+    )
 
-    if st.session_state["admin_logged_in"]:
-        st.markdown(
-            f"<div style='background:#1F2937; border:1px solid #374151; border-radius:8px; padding:10px 12px; margin-top:10px; font-size:12.5px; color:#E5E7EB;'>"
-            f"👤 <strong>접속 계정:</strong><br><span style='color:#93C5FD;'>{esc(st.session_state['current_admin_user'])}</span>"
-            f"</div>",
-            unsafe_allow_html=True
+    if st.session_state["current_user_role"] == "Admin":
+        if st.session_state["view_mode"] == "dashboard":
+            if st.button("🛡️ 관리자 권한", use_container_width=True, key="btn_open_admin"):
+                st.session_state["view_mode"] = "admin"
+                st.rerun()
+        else:
+            if st.button("📊 대시보드로 돌아가기", type="primary", use_container_width=True, key="btn_back_dashboard"):
+                st.session_state["view_mode"] = "dashboard"
+                st.rerun()
+
+    if st.button("🔒 시스템 잠금 (로그아웃)", use_container_width=True, key="btn_admin_logout"):
+        add_audit_log(
+            st.session_state["current_user_label"],
+            st.session_state["current_user_role"],
+            "시스템 잠금(로그아웃)",
+            "성공"
         )
-        if st.button("🔒 시스템 잠금 (로그아웃)", use_container_width=True, key="btn_admin_logout"):
-            add_audit_log(st.session_state["current_admin_user"], "Admin", "시스템 잠금(로그아웃)", "성공")
-            st.session_state["admin_logged_in"] = False
-            st.session_state["current_admin_user"] = None
-            st.session_state["view_mode"] = "dashboard"
-            st.rerun()
+        st.session_state["authenticated"] = False
+        st.session_state["current_user_label"] = None
+        st.session_state["current_user_role"] = None
+        st.session_state["view_mode"] = "dashboard"
+        st.rerun()
 
 # 4. 메인 화면 분기 (관리자 보안 콘솔 vs 기존 다이소 품질 관리 대시보드)
 if st.session_state["view_mode"] == "admin":
