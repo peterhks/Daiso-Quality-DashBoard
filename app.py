@@ -22,9 +22,13 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
-# 7번 탭 다중행 에디터 + 관리자 보안 콘솔 다크 스타일
+# 7번 탭 다중행 에디터 + 관리자 보안 콘솔 + 고선명 이미지 렌더링 스타일
 st.markdown("""
 <style>
+div[data-testid="stImage"] img {
+image-rendering: -webkit-optimize-contrast;
+border-radius: 10px;
+}
 .guide-row-card {
 background: #111827;
 border: 1px solid #374151;
@@ -257,7 +261,7 @@ def fetch_audit_logs():
     return st.session_state["local_audit_logs"], False
 
 # ==============================================================================
-# 첫 화면 통합 로그인 게이트 (st.image 사용으로 깨짐 원천 차단)
+# 첫 화면 통합 로그인 게이트
 # ==============================================================================
 def render_login_gate():
     now_str = datetime.now().strftime("%Y.%m.%d %H:%M")
@@ -1635,9 +1639,11 @@ else:
         with t:
             st.info("👈 좌측 상단의 사이드바를 열어 다이소 품질 관리 엑셀 파일을 업로드해 주세요.")
             if found_admin_img:
-                _, col_center, _ = st.columns([0.3, 2.4, 0.3])
+                _, col_center, _ = st.columns([0.9, 1.2, 0.9])
                 with col_center:
-                    st.image(found_admin_img, use_container_width=True)
+                    with st.container(border=True):
+                        st.image(found_admin_img, use_container_width=True)
+
 # TAB 7: 주요불합격 항목별 품질 개선 가이드
 def clear_guide_widget_keys():
     for k in list(st.session_state.keys()):
