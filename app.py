@@ -1,6 +1,5 @@
 import os
 import html
-import base64
 import hashlib
 import streamlit as st
 import pandas as pd
@@ -23,89 +22,74 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
-# 7번 탭 다중행 에디터 + 관리자 보안 콘솔 + 브랜드 로그인 다크 스타일
+# 7번 탭 다중행 에디터 + 관리자 보안 콘솔 다크 스타일
 st.markdown("""
 <style>
 .guide-row-card {
-    background: #111827;
-    border: 1px solid #374151;
-    border-radius: 10px;
-    padding: 16px 18px 8px 18px;
-    margin-bottom: 16px;
+background: #111827;
+border: 1px solid #374151;
+border-radius: 10px;
+padding: 16px 18px 8px 18px;
+margin-bottom: 16px;
 }
 .guide-row-badge {
-    display: inline-block;
-    background: #1E3A8A;
-    color: #93C5FD;
-    font-size: 12px;
-    font-weight: 800;
-    padding: 3px 10px;
-    border-radius: 999px;
-    margin-bottom: 10px;
+display: inline-block;
+background: #1E3A8A;
+color: #93C5FD;
+font-size: 12px;
+font-weight: 800;
+padding: 3px 10px;
+border-radius: 999px;
+margin-bottom: 10px;
 }
 div[data-testid="stTextArea"] textarea {
-    min-height: 155px !important;
-    line-height: 1.55 !important;
-    font-size: 13.5px !important;
-    padding: 12px 14px !important;
-    background-color: #1F2937 !important;
-    color: #F9FAFB !important;
-    border: 1px solid #4B5563 !important;
-    border-radius: 8px !important;
-    white-space: pre-wrap !important;
+min-height: 155px !important;
+line-height: 1.55 !important;
+font-size: 13.5px !important;
+padding: 12px 14px !important;
+background-color: #1F2937 !important;
+color: #F9FAFB !important;
+border: 1px solid #4B5563 !important;
+border-radius: 8px !important;
+white-space: pre-wrap !important;
 }
 div[data-testid="stTextArea"] textarea:focus {
-    border-color: #3B82F6 !important;
+border-color: #3B82F6 !important;
 }
 .admin-role-pill-admin {
-    display: inline-block;
-    background: rgba(139, 92, 246, 0.18);
-    color: #C4B5FD;
-    border: 1px solid rgba(139, 92, 246, 0.45);
-    font-size: 11.5px;
-    font-weight: 700;
-    padding: 2px 10px;
-    border-radius: 999px;
+display: inline-block;
+background: rgba(139, 92, 246, 0.18);
+color: #C4B5FD;
+border: 1px solid rgba(139, 92, 246, 0.45);
+font-size: 11.5px;
+font-weight: 700;
+padding: 2px 10px;
+border-radius: 999px;
 }
 .admin-role-pill-user {
-    display: inline-block;
-    background: rgba(59, 130, 246, 0.18);
-    color: #93C5FD;
-    border: 1px solid rgba(59, 130, 246, 0.45);
-    font-size: 11.5px;
-    font-weight: 700;
-    padding: 2px 10px;
-    border-radius: 999px;
+display: inline-block;
+background: rgba(59, 130, 246, 0.18);
+color: #93C5FD;
+border: 1px solid rgba(59, 130, 246, 0.45);
+font-size: 11.5px;
+font-weight: 700;
+padding: 2px 10px;
+border-radius: 999px;
 }
 .admin-user-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 11px 14px;
-    border-bottom: 1px solid #1F2937;
-    color: #F9FAFB;
-    font-size: 14px;
+display: flex;
+justify-content: space-between;
+align-items: center;
+padding: 11px 14px;
+border-bottom: 1px solid #1F2937;
+color: #F9FAFB;
+font-size: 14px;
 }
 .admin-status-dot {
-    color: #10B981;
-    font-size: 12px;
-    font-weight: 700;
-    margin-left: 10px;
-}
-.login-brand-wrap {
-    background: #FFFFFF;
-    border-radius: 16px;
-    overflow: hidden;
-    border: 1px solid #374151;
-    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
-}
-.login-brand-footer {
-    background: linear-gradient(90deg, #0F172A, #1E293B);
-    padding: 14px 20px;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    border-top: 3px solid #E60012;
+color: #10B981;
+font-size: 12px;
+font-weight: 700;
+margin-left: 10px;
 }
 </style>
 """, unsafe_allow_html=True)
@@ -148,25 +132,6 @@ def init_supabase():
         return None
 
 supabase = init_supabase()
-
-# 로그인 배너 이미지 로더 (다이소 로그인 화면.png 우선 탐색)
-@st.cache_data(show_spinner=False)
-def get_login_banner_b64(filename="다이소 로그인 화면.png"):
-    candidates = [
-        filename,
-        "다이소 로그인 화면.png",
-        "다이소.png",
-        "다이소.jpg",
-        "daiso.png",
-        "daiso.jpg"
-    ]
-    for path in candidates:
-        if os.path.exists(path):
-            with open(path, "rb") as f:
-                ext = "png" if path.lower().endswith(".png") else "jpeg"
-                b64 = base64.b64encode(f.read()).decode("utf-8")
-                return f"data:image/{ext};base64,{b64}"
-    return None
 
 # ==============================================================================
 # 통합 로그인 · 관리자 권한(RBAC) · 비밀번호 수정 · 감사 로그 헬퍼
@@ -292,7 +257,7 @@ def fetch_audit_logs():
     return st.session_state["local_audit_logs"], False
 
 # ==============================================================================
-# 첫 화면 통합 로그인 게이트 (사이트 접속 시 가장 먼저 표시)
+# 첫 화면 통합 로그인 게이트 (st.image 사용으로 깨짐 원천 차단)
 # ==============================================================================
 def render_login_gate():
     now_str = datetime.now().strftime("%Y.%m.%d %H:%M")
@@ -300,44 +265,30 @@ def render_login_gate():
     _, col_img, col_login, _ = st.columns([0.2, 1.25, 1.05, 0.2], gap="large")
 
     with col_img:
-        banner_src = get_login_banner_b64("다이소 로그인 화면.png")
-        if banner_src:
-            st.markdown(f"""
-<div class="login-brand-wrap">
-    <img src="{banner_src}" style="width:100%; height:auto; display:block;" alt="ASUNG DAISO" />
-    <div class="login-brand-footer">
-        <div>
-            <div style="font-size:11px; font-weight:800; color:#F87171; letter-spacing:0.8px;">ASUNG DAISO × FITI</div>
-            <div style="font-size:14px; font-weight:800; color:#F9FAFB;">협력사 품질(QA) 통합 관리 시스템</div>
-        </div>
-        <span style="background:rgba(16,185,129,0.18); color:#34D399; padding:4px 10px; border-radius:999px; font-size:11.5px; font-weight:700;">● Secure Access</span>
-    </div>
-</div>
-""", unsafe_allow_html=True)
-        else:
-            st.markdown("""
-<div style="background:linear-gradient(135deg, #1E293B, #0F172A); border:1px solid #374151; border-top:4px solid #E60012; border-radius:16px; padding:48px 32px; text-align:center;">
-    <div style="font-size:13px; font-weight:800; color:#F87171; letter-spacing:1.2px;">ASUNG DAISO × FITI TESTING & RESEARCH INSTITUTE</div>
-    <div style="font-size:28px; font-weight:900; color:#F9FAFB; margin:12px 0;">📦 다이소 품질 관리 시스템</div>
-    <div style="font-size:13.5px; color:#9CA3AF; line-height:1.6;">저장소 루트 폴더에 <code>다이소 로그인 화면.png</code> 이미지를 추가하면<br>이 영역에 브랜드 비주얼이 자동으로 표시됩니다.</div>
-</div>
-""", unsafe_allow_html=True)
+        img_candidates = [
+            "다이소 로그인 화면.png",
+            "다이소.png",
+            "다이소.jpg",
+            "daiso.png",
+            "daiso.jpg"
+        ]
+        found_img = next((p for p in img_candidates if os.path.exists(p)), None)
+        with st.container(border=True):
+            if found_img:
+                st.image(found_img, use_container_width=True)
+            else:
+                st.info("저장소 루트 폴더에 `다이소 로그인 화면.png` 파일을 추가해 주세요.")
+            st.caption("ASUNG DAISO × FITI | 협력사 품질(QA) 통합 관리 시스템")
 
     with col_login:
-        st.markdown("<div style='height:12px;'></div>", unsafe_allow_html=True)
+        st.markdown("<div style='height:10px;'></div>", unsafe_allow_html=True)
         with st.container(border=True):
-            st.markdown("""
-<div style="margin-bottom:14px;">
-    <span style="background:rgba(230,0,18,0.16); color:#FCA5A5; border:1px solid rgba(230,0,18,0.4); font-size:11px; font-weight:800; padding:3px 10px; border-radius:999px;">QA PORTAL LOGIN</span>
-    <div style="font-size:24px; font-weight:900; color:#F9FAFB; margin-top:10px;">🔐 시스템 로그인</div>
-    <div style="font-size:13px; color:#9CA3AF; margin-top:4px;">관리자 또는 등록된 담당자 계정으로 로그인해 주세요.</div>
-</div>
-""", unsafe_allow_html=True)
+            st.subheader("🔐 시스템 로그인")
+            st.caption("관리자 또는 등록된 담당자 계정으로 로그인해 주세요.")
 
             with st.form("main_login_form"):
                 login_id = st.text_input("아이디 (이메일)", value="kshan@fiti.re.kr", placeholder="이메일 주소 입력")
                 login_pw = st.text_input("비밀번호", type="password", placeholder="비밀번호 입력")
-                st.markdown("<div style='height:6px;'></div>", unsafe_allow_html=True)
                 submitted = st.form_submit_button("🔓 대시보드 접속하기", type="primary", use_container_width=True)
                 if submitted:
                     users_list, _ = fetch_users()
@@ -364,12 +315,7 @@ def render_login_gate():
                         add_audit_log(f"미인증 ({login_id.strip()})", "Unknown", "로그인 시도", "실패")
                         st.error("아이디 또는 비밀번호가 일치하지 않습니다.")
 
-            st.markdown(f"""
-<div style="margin-top:14px; padding-top:12px; border-top:1px solid #1F2937; display:flex; justify-content:space-between; font-size:11.5px; color:#6B7280;">
-    <span>SHA-256 Encrypted</span>
-    <span>{now_str}</span>
-</div>
-""", unsafe_allow_html=True)
+            st.caption(f"🔒 SHA-256 Encrypted  |  {now_str}")
 
 # 미인증 상태면 첫 화면으로 통합 로그인 게이트만 표시하고 중단
 if not st.session_state["authenticated"]:
