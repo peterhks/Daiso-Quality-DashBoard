@@ -1629,10 +1629,15 @@ if uploaded_file is not None:
     except Exception as e:
         st.error(f"데이터 처리 중 오류가 발생했습니다: {e}")
 else:
+    admin_img_candidates = ["다이소 관리자 화면.png", "다이소 관리자 화면.jpg"]
+    found_admin_img = next((p for p in admin_img_candidates if os.path.exists(p)), None)
     for t in [tab1, tab2, tab3, tab4, tab5, tab6]:
         with t:
             st.info("👈 좌측 상단의 사이드바를 열어 다이소 품질 관리 엑셀 파일을 업로드해 주세요.")
-
+            if found_admin_img:
+                _, col_center, _ = st.columns([0.3, 2.4, 0.3])
+                with col_center:
+                    st.image(found_admin_img, use_container_width=True)
 # TAB 7: 주요불합격 항목별 품질 개선 가이드
 def clear_guide_widget_keys():
     for k in list(st.session_state.keys()):
