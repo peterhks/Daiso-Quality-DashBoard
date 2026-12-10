@@ -2,37 +2,97 @@ name: Keep Streamlit Alive
 
 on:
   schedule:
-    - cron: '0 1,6 * * *'  # 상해시간(UTC+8) 09:00(UTC 01:00), 14:00(UTC 06:00) 자동 실행
-  workflow_dispatch:       # 수동 즉시 실행 버튼 활성화
+    # 6시간마다 실행 (정각 혼잡 지연을 피하기 위해 매시 17분 실행)
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
 
 jobs:
   wake-up:
     runs-on: ubuntu-latest
     steps:
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: '3.11'
 
       - name: Install Playwright
         run: |
           pip install playwright
-          playwright install chromium
+          playwright install --with-deps chromium
 
-      - name: Visit Streamlit App
-        env:
-          STREAMLIT_URL: "https://daiso-quality-dashboard-gvwrg8rc8ejappn7s6pd6zf.streamlit.app/"
+      - name: Visit Streamlit Apps
         run: |
-          python -c "
-          import os
+          python - << 'EOF'
           from playwright.sync_api import sync_playwright
+          from datetime import datetime, timezone, timedelta
+          import sys
+          import time
 
-          url = os.environ['STREAMLIT_URL']
+          shanghai_tz = timezone(timedelta(hours=8))
+          print(f"[{datetime.now(shanghai_tz).strftime('%Y-%m-%d %H:%M:%S CST')}] 자동 깨우기 시작")
+
+          urls = [
+              "https://daiso-quality-dashboard-gvwrg8rc8ejappn7s6pd6zf.streamlit.app/",
+              "https://fiti-shanghaidashboard.streamlit.app/",
+              # 성적서 앱을 공개(Public)로 전환했다면 아래 #을 지우고 실제 앱 주소를 넣으세요.
+              # "https://여기에-성적서앱-주소.streamlit.app/",
+          ]
+
+          failed = False
+
           with sync_playwright() as p:
-              browser = p.chromium.launch()
-              page = browser.new_page()
-              page.goto(url, wait_until='networkidle', timeout=60000)
-              page.wait_for_timeout(10000)
-              print('Successfully visited:', page.title())
+              browser = p.chromium.launch(headless=True)
+              context = browser.new_context(
+                  viewport={"width": 1280, "height": 800},
+                  user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+              )
+              page = context.new_page()
+
+              for url in urls:
+                  print(f"\n=== 접속 시도: {url} ===")
+                  try:
+                      page.goto(url, wait_until="domcontentloaded", timeout=60000)
+                      time.sleep(12)
+
+                      # 메인 페이지 + 모든 iframe에서 수면 깨우기 버튼 탐색 및 클릭
+                      clicked = False
+                      for frame in page.frames:
+                          btn = frame.locator(
+                              "button[data-testid*='wakeup'], button:has-text('Yes, get this app back up!')"
+                          )
+                          if btn.count() > 0 and btn.first.is_visible():
+                              print("휴면 상태 감지 -> 깨우기 버튼 클릭!")
+                              btn.first.click()
+                              clicked = True
+                              break
+
+                      if clicked:
+                          print("앱 재부팅 대기 중 (50초)...")
+                          time.sleep(50)
+
+                      # 실제 Streamlit 앱 화면 로딩 확인
+                      app_loaded = False
+                      for frame in page.frames:
+                          try:
+                              frame.wait_for_selector("[data-testid='stAppViewContainer']", timeout=20000)
+                              app_loaded = True
+                              break
+                          except Exception:
+                              pass
+
+                      time.sleep(10)
+                      print(f"타이틀: {page.title()} | 앱 로딩 성공: {app_loaded}")
+                      if not app_loaded:
+                          body_preview = page.inner_text("body")[:200].replace("\n", " ")
+                          print(f"경고: 앱 화면 미감지 (화면 텍스트: {body_preview})")
+                          failed = True
+                  except Exception as e:
+                      print(f"오류 발생 ({url}): {e}")
+                      failed = True
+
               browser.close()
-          "
+
+          print(f"\n[{datetime.now(shanghai_tz).strftime('%Y-%m-%d %H:%M:%S CST')}] 점검 종료")
+          if failed:
+              sys.exit(1)
+          EOF
