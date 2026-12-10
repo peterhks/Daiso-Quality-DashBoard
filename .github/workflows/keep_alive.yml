@@ -9,6 +9,7 @@ on:
 jobs:
   wake-up:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -18,7 +19,7 @@ jobs:
       - name: Install Playwright
         run: |
           pip install playwright
-          playwright install --with-deps chromium
+          playwright install chromium
 
       - name: Visit Streamlit Apps
         run: |
@@ -34,11 +35,95 @@ jobs:
           urls = [
               "https://daiso-quality-dashboard-gvwrg8rc8ejappn7s6pd6zf.streamlit.app/",
               "https://fiti-shanghaidashboard.streamlit.app/",
-              # 성적서 앱을 공개(Public)로 전환했다면 아래 #을 지우고 실제 앱 주소를 넣으세요.
+              # 성적서 앱을 공개(Public)로 전환했다면 아래 #을 지우고 실제 주소를 넣으세요.
               # "https://여기에-성적서앱-주소.streamlit.app/",
           ]
 
-          failed = False
+          APP_SELECTOR = "[data-testid='stAppViewContainer'], [data-testid='stApp'], [data-testid='stMain']"
+          WAKE_SELECTOR = (
+              "button[data-testid*='wakeup'], "
+              "button:has-text('Yes, get this app back up!'), "
+              "button:has-text('Wake up')"
+          )
+
+          def check_app_ready(page):
+              for frame in page.frames:
+                  try:
+                      if frame.locator(APP_SELECTOR).count() > 0:
+                          return True
+                  except Exception:
+                      pass
+              return False
+
+          def click_wake_button(page):
+              for frame in page.frames:
+                  try:
+                      btn = frame.locator(WAKE_SELECTOR)
+                      if btn.count() > 0 and btn.first.is_visible():
+                          btn.first.click()
+                          return True
+                  except Exception:
+                      pass
+              return False
+
+          def is_private_login_wall(page):
+              try:
+                  txt = page.inner_text("body").lower()
+                  if "sign in to streamlit" in txt or "you do not have access to this app" in txt:
+                      return True
+              except Exception:
+                  pass
+              return False
+
+          def visit_url(page, url):
+              print(f"\n=== 접속 시도: {url} ===")
+
+              # 1. 초기 페이지 이동 (네트워크 지연 대비 최대 2회 시도)
+              loaded_nav = False
+              for attempt in range(1, 3):
+                  try:
+                      page.goto(url, wait_until="domcontentloaded", timeout=90000)
+                      loaded_nav = True
+                      break
+                  except Exception as e:
+                      print(f"페이지 이동 {attempt}차 실패: {e}")
+                      time.sleep(5)
+
+              if not loaded_nav:
+                  return False, "페이지 초기 접속 타임아웃"
+
+              # 2. 최대 120초 동안 3초 간격으로 상태 실시간 폴링 (불필요한 고정 대기 제거)
+              clicked_wake = False
+              deadline = time.time() + 120
+
+              while time.time() < deadline:
+                  # (a) 비공개(Private) 앱 차단 화면 감지
+                  if is_private_login_wall(page):
+                      return False, "비공개(Private) 앱 - Streamlit Cloud에서 Public 전환 필요"
+
+                  # (b) 실제 앱 화면 로딩 완료 감지
+                  if check_app_ready(page):
+                      print("실제 앱 화면 로딩 감지 -> 트래픽 인식을 위해 10초 유지")
+                      time.sleep(10)
+                      return True, f"정상 접속 완료 (타이틀: {page.title()})"
+
+                  # (c) 수면 상태 깨우기 버튼 감지 및 클릭 (최초 1회)
+                  if not clicked_wake and click_wake_button(page):
+                      clicked_wake = True
+                      print("휴면 상태 감지 -> 깨우기 버튼 클릭 완료! 재부팅 완료 대기 중...")
+                      time.sleep(5)
+                      continue
+
+                  time.sleep(3)
+
+              # 3. 120초 초과 시 현재 화면 요약 출력
+              try:
+                  preview = page.inner_text("body")[:200].replace("\n", " ")
+              except Exception:
+                  preview = "(본문 읽기 불가)"
+              return False, f"120초 내 앱 로딩 미완료 (현재 화면: {preview})"
+
+          failed_apps = []
 
           with sync_playwright() as p:
               browser = p.chromium.launch(headless=True)
@@ -49,50 +134,17 @@ jobs:
               page = context.new_page()
 
               for url in urls:
-                  print(f"\n=== 접속 시도: {url} ===")
-                  try:
-                      page.goto(url, wait_until="domcontentloaded", timeout=60000)
-                      time.sleep(12)
-
-                      # 메인 페이지 + 모든 iframe에서 수면 깨우기 버튼 탐색 및 클릭
-                      clicked = False
-                      for frame in page.frames:
-                          btn = frame.locator(
-                              "button[data-testid*='wakeup'], button:has-text('Yes, get this app back up!')"
-                          )
-                          if btn.count() > 0 and btn.first.is_visible():
-                              print("휴면 상태 감지 -> 깨우기 버튼 클릭!")
-                              btn.first.click()
-                              clicked = True
-                              break
-
-                      if clicked:
-                          print("앱 재부팅 대기 중 (50초)...")
-                          time.sleep(50)
-
-                      # 실제 Streamlit 앱 화면 로딩 확인
-                      app_loaded = False
-                      for frame in page.frames:
-                          try:
-                              frame.wait_for_selector("[data-testid='stAppViewContainer']", timeout=20000)
-                              app_loaded = True
-                              break
-                          except Exception:
-                              pass
-
-                      time.sleep(10)
-                      print(f"타이틀: {page.title()} | 앱 로딩 성공: {app_loaded}")
-                      if not app_loaded:
-                          body_preview = page.inner_text("body")[:200].replace("\n", " ")
-                          print(f"경고: 앱 화면 미감지 (화면 텍스트: {body_preview})")
-                          failed = True
-                  except Exception as e:
-                      print(f"오류 발생 ({url}): {e}")
-                      failed = True
+                  ok, msg = visit_url(page, url)
+                  status_tag = "성공" if ok else "실패"
+                  print(f"[{status_tag}] {url} -> {msg}")
+                  if not ok:
+                      failed_apps.append((url, msg))
 
               browser.close()
 
-          print(f"\n[{datetime.now(shanghai_tz).strftime('%Y-%m-%d %H:%M:%S CST')}] 점검 종료")
-          if failed:
+          print(f"\n[{datetime.now(shanghai_tz).strftime('%Y-%m-%d %H:%M:%S CST')}] 점검 종료 (성공 {len(urls) - len(failed_apps)}/{len(urls)})")
+          if failed_apps:
+              for u, m in failed_apps:
+                  print(f" - 실패 항목: {u} ({m})")
               sys.exit(1)
           EOF
