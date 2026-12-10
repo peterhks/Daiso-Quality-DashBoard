@@ -2,14 +2,14 @@ name: Keep Streamlit Alive
 
 on:
   schedule:
-    # 6시간마다 실행 (정각 혼잡 지연을 피하기 위해 매시 17분 실행)
+    # 6시간마다 실행 (상해시간 기준 02:17, 08:17, 14:17, 20:17)
     - cron: '17 */6 * * *'
   workflow_dispatch:
 
 jobs:
   wake-up:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -19,7 +19,7 @@ jobs:
       - name: Install Playwright
         run: |
           pip install playwright
-          playwright install chromium
+          playwright install --with-deps chromium
 
       - name: Visit Streamlit Apps
         run: |
@@ -92,7 +92,7 @@ jobs:
               if not loaded_nav:
                   return False, "페이지 초기 접속 타임아웃"
 
-              # 2. 최대 120초 동안 3초 간격으로 상태 실시간 폴링 (불필요한 고정 대기 제거)
+              # 2. 최대 120초 동안 3초 간격으로 상태 실시간 폴링
               clicked_wake = False
               deadline = time.time() + 120
 
