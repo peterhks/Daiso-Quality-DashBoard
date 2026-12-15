@@ -429,15 +429,23 @@ def wrap_header_2lines(text):
         return f"{esc(t[:mid])}<br>{esc(t[mid:])}"
     return esc(t)
 
-# 안전한 불합격 판정 함수 ('x', 'n' 오탐지 방지)
-def is_fail_status(val):
+# 3단계 판정 분류 함수 (합격 / 불합격 / 기타(판정 없음))
+def classify_status(val):
     s = str(val).strip().lower()
-    if not s or s == 'nan':
-        return False
-    if s in ['x', 'n', 'f']:
-        return True
-    substr_keywords = ['불합격', 'fail', '不合格', '부적합']
-    return any(kw in s for kw in substr_keywords)
+    # 3. 기타(판정 없음): N/A, **, -, 빈값
+    if not s or s in ['nan', 'none', 'n/a', '**', '-', '(필드 값 없음)']:
+        return '기타(판정 없음)'
+    # 2. 불합격: FAIL, 부적합, 불합격 (먼저 판별하여 부적합이 적합으로 오분류되지 않도록 방지)
+    if any(kw in s for kw in ['fail', '부적합', '불합격']):
+        return '불합격'
+    # 1. 합격: PASS, 적합
+    if any(kw in s for kw in ['pass', '적합']):
+        return '합격'
+    return '기타(판정 없음)'
+
+# 안전한 불합격 판정 함수 (classify_status 연동)
+def is_fail_status(val):
+    return classify_status(val) == '불합격'
 
 # ==============================================================================
 # 다크 모드 전용 고해상도 한글 차트 PNG 이미지 생성 헬퍼 (PPT 4장 삽입용)
@@ -548,14 +556,15 @@ def create_dark_chart_images(fail_summary_pie, top10_reasons, comp_pie_df, compa
 @st.cache_data(show_spinner=False)
 def build_visual_pptx_cached(
     category_title, total_rows, pass_count, fail_count, fail_rate,
-    fail_summary_pie, top10_reasons, company_fails, comp_pie_df, company_col, guide_records
+    fail_summary_pie, top10_reasons, company_fails, comp_pie_df, company_col, guide_records, other_count=0
 ):
     prs = Presentation()
     prs.slide_width = Inches(13.333)
     prs.slide_height = Inches(7.5)
     blank_layout = prs.slide_layouts[6]
     today_str = datetime.now().strftime("%Y.%m.%d")
-    pass_rate = (pass_count / total_rows * 100) if total_rows > 0 else 0
+    judged_total = pass_count + fail_count
+    pass_rate = (pass_count / judged_total * 100) if judged_total > 0 else 0
 
     CANVAS_DARK = RGBColor(11, 15, 25)
     CARD_DARK = RGBColor(17, 24, 39)
@@ -611,7 +620,7 @@ def build_visual_pptx_cached(
         ("총 검사 진행 건수", f"{total_rows:,} 건", ACCENT_BLUE),
         ("최종 합격 건수", f"{pass_count:,} 건", EMERALD),
         ("최종 불합격 건수", f"{fail_count:,} 건", CORAL_RED),
-        ("종합 불합격률", f"{fail_rate:.1f} %", PURPLE)
+        ("기타 (판정 없음)", f"{other_count:,} 건", AMBER)
     ]
     for i, (lbl, val, col) in enumerate(kpis):
         x_pos = Inches(0.65 + i * 3.04)
@@ -647,8 +656,8 @@ def build_visual_pptx_cached(
 
     pr_tb = s1.shapes.add_textbox(Inches(0.9), Inches(3.25), Inches(11.5), Inches(0.5))
     pr_p = pr_tb.text_frame.paragraphs[0]
-    pr_p.text = f"✅ 전체 합격률 (Pass Rate): {pass_rate:.1f}%   (합격 {pass_count:,}건 / 전체 {total_rows:,}건 · 불합격 {fail_rate:.1f}%)"
-    pr_p.font.size = Pt(15)
+    pr_p.text = f"✅ 판정대상 합격률 (Pass Rate): {pass_rate:.1f}%   (합격 {pass_count:,}건 / 판정대상 {judged_total:,}건 · 불합격 {fail_rate:.1f}% · 기타 {other_count:,}건)"
+    pr_p.font.size = Pt(14)
     pr_p.font.bold = True
     pr_p.font.color.rgb = EMERALD
 
@@ -820,7 +829,7 @@ def build_visual_pptx_cached(
 # ==============================================================================
 # 보고서 2) 1페이지 요약 인포그래픽 PDF/인쇄 리포트
 # ==============================================================================
-def build_onepage_infographic_html(category_title, total_rows, pass_count, fail_count, fail_rate, top10_reasons, company_fails, company_col, guide_records):
+def build_onepage_infographic_html(category_title, total_rows, pass_count, fail_count, fail_rate, top10_reasons, company_fails, company_col, guide_records, other_count=0):
     today_str = datetime.now().strftime("%Y.%m.%d")
     top5 = top10_reasons.head(5).reset_index(drop=True)
     max_v = top5['발생 건수'].max() if not top5.empty else 1
@@ -908,6 +917,7 @@ def build_onepage_infographic_html(category_title, total_rows, pass_count, fail_
         <div class="kpi" style="border-top:3px solid #2563EB;"><div style="font-size:11px; color:#64748B; font-weight:700;">총 검사 진행</div><div style="font-size:22px; font-weight:900; color:#0F172A;">{total_rows:,}건</div></div>
         <div class="kpi" style="border-top:3px solid #10B981;"><div style="font-size:11px; color:#64748B; font-weight:700;">최종 합격</div><div style="font-size:22px; font-weight:900; color:#059669;">{pass_count:,}건</div></div>
         <div class="kpi" style="border-top:3px solid #EF4444;"><div style="font-size:11px; color:#64748B; font-weight:700;">최종 불합격</div><div style="font-size:22px; font-weight:900; color:#DC2626;">{fail_count:,}건</div></div>
+        <div class="kpi" style="border-top:3px solid #F59E0B;"><div style="font-size:11px; color:#64748B; font-weight:700;">기타 (판정 없음)</div><div style="font-size:22px; font-weight:900; color:#D97706;">{other_count:,}건</div></div>
         <div class="kpi" style="border-top:3px solid #8B5CF6;"><div style="font-size:11px; color:#64748B; font-weight:700;">종합 불합격률</div><div style="font-size:22px; font-weight:900; color:#7C3AED;">{fail_rate:.1f}%</div></div>
     </div>
 
@@ -941,12 +951,20 @@ def build_onepage_infographic_html(category_title, total_rows, pass_count, fail_
 # ==============================================================================
 # 보고서 3) 업체별 개별 맞춤형 품질 분석 리포트
 # ==============================================================================
-def build_vendor_custom_report(category_title, vendor_name, df_vendor_all, df_vendor_fail, reason_col, guide_records):
+def build_vendor_custom_report(category_title, vendor_name, df_vendor_all, df_vendor_fail, reason_col, guide_records, status_col=None):
     today_str = datetime.now().strftime("%Y년 %m월 %d일")
     v_total = len(df_vendor_all)
-    v_fail = len(df_vendor_fail)
-    v_pass = v_total - v_fail
-    v_rate = (v_fail / v_total * 100) if v_total > 0 else 0
+    if status_col and status_col in df_vendor_all.columns:
+        v_status = df_vendor_all[status_col].apply(classify_status)
+        v_pass = int((v_status == '합격').sum())
+        v_fail = int((v_status == '불합격').sum())
+        v_other = int((v_status == '기타(판정 없음)').sum())
+    else:
+        v_fail = len(df_vendor_fail)
+        v_pass = v_total - v_fail
+        v_other = 0
+    v_judged = v_pass + v_fail
+    v_rate = (v_fail / v_judged * 100) if v_judged > 0 else 0
 
     v_reasons = df_vendor_fail[reason_col].value_counts().reset_index()
     v_reasons.columns = ['불합격 항목', '발생 건수']
@@ -1019,10 +1037,11 @@ def build_vendor_custom_report(category_title, vendor_name, df_vendor_all, df_ve
     </div>
 
     <div class="kpi-grid">
-        <div class="kpi-card" style="border-top:4px solid #2563EB;"><div style="font-size:12px; color:#64748B; font-weight:700;">귀사 총 의뢰 건수</div><div style="font-size:26px; font-weight:900; margin-top:4px;">{v_total:,} 건</div></div>
-        <div class="kpi-card" style="border-top:4px solid #059669;"><div style="font-size:12px; color:#64748B; font-weight:700;">합격 건수</div><div style="font-size:26px; font-weight:900; color:#059669; margin-top:4px;">{v_pass:,} 건</div></div>
-        <div class="kpi-card" style="border-top:4px solid #DC2626;"><div style="font-size:12px; color:#64748B; font-weight:700;">불합격 건수</div><div style="font-size:26px; font-weight:900; color:#DC2626; margin-top:4px;">{v_fail:,} 건</div></div>
-        <div class="kpi-card" style="border-top:4px solid #7C3AED;"><div style="font-size:12px; color:#64748B; font-weight:700;">귀사 불합격률</div><div style="font-size:26px; font-weight:900; color:#7C3AED; margin-top:4px;">{v_rate:.1f} %</div></div>
+        <div class="kpi-card" style="border-top:4px solid #2563EB;"><div style="font-size:12px; color:#64748B; font-weight:700;">귀사 총 의뢰 건수</div><div style="font-size:24px; font-weight:900; margin-top:4px;">{v_total:,} 건</div></div>
+        <div class="kpi-card" style="border-top:4px solid #059669;"><div style="font-size:12px; color:#64748B; font-weight:700;">합격 건수</div><div style="font-size:24px; font-weight:900; color:#059669; margin-top:4px;">{v_pass:,} 건</div></div>
+        <div class="kpi-card" style="border-top:4px solid #DC2626;"><div style="font-size:12px; color:#64748B; font-weight:700;">불합격 건수</div><div style="font-size:24px; font-weight:900; color:#DC2626; margin-top:4px;">{v_fail:,} 건</div></div>
+        <div class="kpi-card" style="border-top:4px solid #F59E0B;"><div style="font-size:12px; color:#64748B; font-weight:700;">기타 (판정 없음)</div><div style="font-size:24px; font-weight:900; color:#D97706; margin-top:4px;">{v_other:,} 건</div></div>
+        <div class="kpi-card" style="border-top:4px solid #7C3AED;"><div style="font-size:12px; color:#64748B; font-weight:700;">귀사 불합격률</div><div style="font-size:24px; font-weight:900; color:#7C3AED; margin-top:4px;">{v_rate:.1f} %</div></div>
     </div>
 
     <h2>1. 귀사 주요 불합격 시험항목 상세 내역</h2>
@@ -1202,12 +1221,21 @@ def render_admin_console():
 # ==============================================================================
 # 공통 대시보드 렌더링 함수 (1~5번 카테고리 탭 공용)
 # ==============================================================================
-def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix, category_title, guide_records):
+def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix, category_title, guide_records, status_col=None):
     total_rows = len(df_sub)
-    fail_count = len(df_fail_sub)
-    pass_count = total_rows - fail_count
-    fail_rate = (fail_count / total_rows * 100) if total_rows > 0 else 0
-    pass_rate = (pass_count / total_rows * 100) if total_rows > 0 else 0
+    if status_col and status_col in df_sub.columns:
+        status_series = df_sub[status_col].apply(classify_status)
+        pass_count = int((status_series == '합격').sum())
+        fail_count = int((status_series == '불합격').sum())
+        other_count = int((status_series == '기타(판정 없음)').sum())
+    else:
+        fail_count = len(df_fail_sub)
+        pass_count = total_rows - fail_count
+        other_count = 0
+
+    judged_count = pass_count + fail_count
+    fail_rate = (fail_count / judged_count * 100) if judged_count > 0 else 0
+    pass_rate = (pass_count / judged_count * 100) if judged_count > 0 else 0
 
     if total_rows == 0:
         st.info(f"'{category_title}' 카테고리에 해당하는 검사 데이터가 없습니다.")
@@ -1242,11 +1270,11 @@ def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix
         today_file = datetime.now().strftime("%Y%m%d")
         pptx_bytes = build_visual_pptx_cached(
             category_title, total_rows, pass_count, fail_count, fail_rate,
-            fail_summary_pie, top10_reasons, company_fails, comp_pie_df, company_col, guide_records
+            fail_summary_pie, top10_reasons, company_fails, comp_pie_df, company_col, guide_records, other_count=other_count
         )
         onepage_bytes = build_onepage_infographic_html(
             category_title, total_rows, pass_count, fail_count, fail_rate,
-            top10_reasons, company_fails, company_col, guide_records
+            top10_reasons, company_fails, company_col, guide_records, other_count=other_count
         )
 
         with st.container():
@@ -1289,7 +1317,7 @@ def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix
                 df_v_all = df_sub[df_sub[company_col] == selected_vendor]
                 df_v_fail = df_fail_sub[df_fail_sub[company_col] == selected_vendor]
                 vendor_bytes = build_vendor_custom_report(
-                    category_title, selected_vendor, df_v_all, df_v_fail, reason_col, guide_records
+                    category_title, selected_vendor, df_v_all, df_v_fail, reason_col, guide_records, status_col=status_col
                 )
                 safe_v_name = str(selected_vendor).replace("/", "_").replace("\\", "_")[:20]
                 st.download_button(
@@ -1302,24 +1330,28 @@ def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix
                 )
         st.markdown("<div style='margin-bottom:20px;'></div>", unsafe_allow_html=True)
 
-    # --- 상단 KPI 카드 ---
+    # --- 상단 KPI 카드 (합격 / 불합격 / 기타(판정 없음) 3단계 분리) ---
     st.markdown(f"""
-<div style="display: flex; gap: 20px; margin-bottom: 24px;">
-<div style="flex: 1; background: #1F2937; padding: 25px; border-radius: 12px; border: 1px solid #374151; border-left: 6px solid #3B82F6;">
-<div style="color: #9CA3AF; font-size: 15px; font-weight: 700; margin-bottom: 8px;">[{esc(category_title)}] 총 검사 진행 건수</div>
-<div style="color: #F9FAFB; font-size: 32px; font-weight: 900;">{total_rows:,} <span style="font-size: 16px; font-weight: normal; color: #9CA3AF;">건</span></div>
+<div style="display: flex; gap: 16px; margin-bottom: 24px; flex-wrap: wrap;">
+<div style="flex: 1; min-width: 180px; background: #1F2937; padding: 22px; border-radius: 12px; border: 1px solid #374151; border-left: 6px solid #3B82F6;">
+<div style="color: #9CA3AF; font-size: 14px; font-weight: 700; margin-bottom: 8px;">[{esc(category_title)}] 총 검사 진행</div>
+<div style="color: #F9FAFB; font-size: 30px; font-weight: 900;">{total_rows:,} <span style="font-size: 15px; font-weight: normal; color: #9CA3AF;">건</span></div>
 </div>
-<div style="flex: 1; background: #1F2937; padding: 25px; border-radius: 12px; border: 1px solid #374151; border-left: 6px solid #10B981;">
-<div style="color: #9CA3AF; font-size: 15px; font-weight: 700; margin-bottom: 8px;">최종 합격 건수</div>
-<div style="color: #10B981; font-size: 32px; font-weight: 900;">{pass_count:,} <span style="font-size: 16px; font-weight: normal; color: #9CA3AF;">건</span></div>
+<div style="flex: 1; min-width: 180px; background: #1F2937; padding: 22px; border-radius: 12px; border: 1px solid #374151; border-left: 6px solid #10B981;">
+<div style="color: #9CA3AF; font-size: 14px; font-weight: 700; margin-bottom: 8px;">최종 합격 (PASS·적합)</div>
+<div style="color: #10B981; font-size: 30px; font-weight: 900;">{pass_count:,} <span style="font-size: 15px; font-weight: normal; color: #9CA3AF;">건</span></div>
 </div>
-<div style="flex: 1; background: #1F2937; padding: 25px; border-radius: 12px; border: 1px solid #374151; border-left: 6px solid #EF4444;">
-<div style="color: #9CA3AF; font-size: 15px; font-weight: 700; margin-bottom: 8px;">최종 불합격 건수</div>
-<div style="color: #EF4444; font-size: 32px; font-weight: 900;">{fail_count:,} <span style="font-size: 16px; font-weight: normal; color: #9CA3AF;">건</span></div>
+<div style="flex: 1; min-width: 180px; background: #1F2937; padding: 22px; border-radius: 12px; border: 1px solid #374151; border-left: 6px solid #EF4444;">
+<div style="color: #9CA3AF; font-size: 14px; font-weight: 700; margin-bottom: 8px;">최종 불합격 (FAIL·부적합)</div>
+<div style="color: #EF4444; font-size: 30px; font-weight: 900;">{fail_count:,} <span style="font-size: 15px; font-weight: normal; color: #9CA3AF;">건</span></div>
 </div>
-<div style="flex: 1; background: #1F2937; padding: 25px; border-radius: 12px; border: 1px solid #374151; border-left: 6px solid #8B5CF6;">
-<div style="color: #9CA3AF; font-size: 15px; font-weight: 700; margin-bottom: 8px;">종합 불합격률(Defect Rate)</div>
-<div style="color: #8B5CF6; font-size: 32px; font-weight: 900;">{fail_rate:.1f}%</div>
+<div style="flex: 1; min-width: 180px; background: #1F2937; padding: 22px; border-radius: 12px; border: 1px solid #374151; border-left: 6px solid #F59E0B;">
+<div style="color: #9CA3AF; font-size: 14px; font-weight: 700; margin-bottom: 8px;">기타 (판정 없음 · N/A·**)</div>
+<div style="color: #F59E0B; font-size: 30px; font-weight: 900;">{other_count:,} <span style="font-size: 15px; font-weight: normal; color: #9CA3AF;">건</span></div>
+</div>
+<div style="flex: 1; min-width: 180px; background: #1F2937; padding: 22px; border-radius: 12px; border: 1px solid #374151; border-left: 6px solid #8B5CF6;">
+<div style="color: #9CA3AF; font-size: 14px; font-weight: 700; margin-bottom: 8px;">종합 불합격률 (판정대상 기준)</div>
+<div style="color: #8B5CF6; font-size: 30px; font-weight: 900;">{fail_rate:.1f}%</div>
 </div>
 </div>
 """, unsafe_allow_html=True)
@@ -1329,10 +1361,10 @@ def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix
     st.markdown(f"""
 <div style="background: #1F2937; border: 1px solid #374151; border-radius: 12px; padding: 20px 24px; margin-bottom: 36px;">
 <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 12px; flex-wrap: wrap; gap: 8px;">
-<div style="font-size: 17px; font-weight: 800; color: #F9FAFB;">✅ [{esc(category_title)}] 전체 합격률 (Pass Rate)</div>
+<div style="font-size: 17px; font-weight: 800; color: #F9FAFB;">✅ [{esc(category_title)}] 판정대상 합격률 (Pass Rate)</div>
 <div>
 <span style="font-size: 28px; font-weight: 900; color: #10B981;">{pass_rate:.1f}%</span>
-<span style="font-size: 14px; color: #9CA3AF; margin-left: 8px;">(합격 {pass_count:,}건 / 전체 {total_rows:,}건 · 불합격 {fail_rate:.1f}%)</span>
+<span style="font-size: 14px; color: #9CA3AF; margin-left: 8px;">(합격 {pass_count:,}건 / 판정대상 {judged_count:,}건 · 불합격 {fail_rate:.1f}% · 기타 {other_count:,}건 제외)</span>
 </div>
 </div>
 <div style="width: 100%; height: 22px; background-color: #EF4444; border-radius: 999px; overflow: hidden; display: flex;">
@@ -1342,7 +1374,7 @@ def render_qa_dashboard(df_sub, df_fail_sub, reason_col, company_col, key_prefix
 """, unsafe_allow_html=True)
 
     if fail_count == 0:
-        st.success(f"🎉 '{category_title}' 카테고리에 해당하는 불합격 데이터가 존재하지 않습니다. (총 {total_rows:,}건 전량 합격)")
+        st.success(f"🎉 '{category_title}' 카테고리에 해당하는 불합격 데이터가 존재하지 않습니다. (합격 {pass_count:,}건 / 기타 {other_count:,}건)")
         return
 
     premium_colors = ['#3B82F6', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#EC4899', '#06B6D4', '#F97316', '#14B8A6', '#6366F1']
@@ -1617,15 +1649,15 @@ if uploaded_file is not None:
                 guide_records_snapshot = st.session_state["guide_sheet_df"].to_dict("records")
 
         with tab1:
-            render_qa_dashboard(df_total, get_fail_df(df_total), reason_col, company_col, "tab_total", "다이소 TOTAL", guide_records_snapshot)
+            render_qa_dashboard(df_total, get_fail_df(df_total), reason_col, company_col, "tab_total", "다이소 TOTAL", guide_records_snapshot, status_col=status_col)
         with tab2:
-            render_qa_dashboard(df_shanghai, get_fail_df(df_shanghai), reason_col, company_col, "tab_shanghai", "다이소(상해)", guide_records_snapshot)
+            render_qa_dashboard(df_shanghai, get_fail_df(df_shanghai), reason_col, company_col, "tab_shanghai", "다이소(상해)", guide_records_snapshot, status_col=status_col)
         with tab3:
-            render_qa_dashboard(df_yiwu, get_fail_df(df_yiwu), reason_col, company_col, "tab_yiwu", "다이소(이우)", guide_records_snapshot)
+            render_qa_dashboard(df_yiwu, get_fail_df(df_yiwu), reason_col, company_col, "tab_yiwu", "다이소(이우)", guide_records_snapshot, status_col=status_col)
         with tab4:
-            render_qa_dashboard(df_shenzhen, get_fail_df(df_shenzhen), reason_col, company_col, "tab_shenzhen", "다이소(심천)", guide_records_snapshot)
+            render_qa_dashboard(df_shenzhen, get_fail_df(df_shenzhen), reason_col, company_col, "tab_shenzhen", "다이소(심천)", guide_records_snapshot, status_col=status_col)
         with tab5:
-            render_qa_dashboard(df_partners, get_fail_df(df_partners), reason_col, company_col, "tab_partners", "다이소 협력사", guide_records_snapshot)
+            render_qa_dashboard(df_partners, get_fail_df(df_partners), reason_col, company_col, "tab_partners", "다이소 협력사", guide_records_snapshot, status_col=status_col)
         with tab6:
             st.markdown("#### 📂 엑셀 원본 전체 데이터")
             st.dataframe(df, use_container_width=True, height=700)
